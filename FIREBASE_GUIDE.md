@@ -1,8 +1,8 @@
 # Panduan Integrasi Firebase, Google Login & Real-time (History, Level, Favorit, Live Chat)
 
-Dokumen ini menjelaskan langkah-langkah lengkap untuk menyiapkan backend **Firebase** (pengganti Supabase) untuk aplikasi streaming NefuSoft Anime: autentikasi **Google Login**, database **Firestore** (History, Level, Favorit, Live Chat), **Realtime**, dan **Storage** untuk lampiran chat.
+Dokumen ini menjelaskan langkah-langkah lengkap untuk menyiapkan backend **Firebase** untuk aplikasi streaming NefuSoft Anime: autentikasi **Google Login**, database **Firestore** (History, Level, Favorit, Live Chat), **Realtime**, dan **Storage** untuk lampiran chat.
 
-> **Kenapa Firebase?** Project Supabase free tier otomatis *pause* bila tidak ada aktivitas selama 7 hari. **Firebase (plan Spark/gratis) tidak memiliki aturan pause** — project tetap hidup terus tanpa perlu diapa-apakan.
+> **Kenapa Firebase?** **Firebase plan Spark (gratis) tidak memiliki aturan pause** — project tetap hidup terus tanpa perlu diapa-apakan, kuota harian hanya di-reset setiap hari.
 
 ---
 
@@ -29,7 +29,7 @@ Dokumen ini menjelaskan langkah-langkah lengkap untuk menyiapkan backend **Fireb
 
 1. Di Firebase Console buka **Authentication → Get started → Sign-in method**.
 2. Klik **Google** → **Enable** → **Save**.
-   - Firebase otomatis menyediakan *Web client ID* bawaan, jadi **tidak perlu** lagi mendaftarkan OAuth client di Google Cloud Console seperti cara lama di Supabase.
+   - Firebase otomatis menyediakan *Web client ID* bawaan, jadi **tidak perlu** lagi mendaftarkan OAuth client terpisah di Google Cloud Console.
    - (Opsional) Jika punya OAuth client sendiri, Anda bisa mengisikan Client ID/Client Secret di pengaturan provider.
 
 ### Authorized Domains (WAJIB)
@@ -109,15 +109,14 @@ service cloud.firestore {
 
 **Tidak perlu membuat collection/table secara manual** — Firestore bersifat *schema-less*, collection dibuat otomatis saat pertama kali ada data yang ditulis.
 
-### Struktur Data (pengganti tabel Supabase)
+### Struktur Data di Firestore
 
-| Supabase (PostgreSQL) | Firebase Firestore |
+| Collection / Path | Isi |
 |---|---|
-| tabel `profiles` (PK `id`) | collection `profiles/{uid}` |
-| tabel `favorites` (unique `user_id+anime_id`) | subcollection `users/{uid}/favorites/{animeId}` |
-| tabel `watch_history` (unique `user_id+anime_id+episode_index`) | subcollection `users/{uid}/watch_history/{animeId}__{episode}` |
-| tabel `live_chat` + join `profiles` | collection `live_chat` (profil pengirim disimpan turunan di tiap pesan) |
-| Realtime `postgres_changes` | `onSnapshot` Firestore (realtime bawaan) |
+| `profiles/{uid}` | Profil user: username, avatar, level, watched_count |
+| `users/{uid}/favorites/{animeId}` | Favorit per user (doc id = `anime_id`) |
+| `users/{uid}/watch_history/{animeId}__{episode}` | Riwayat per user+anime+episode (doc id = `anime_id__episode_index`) |
+| `live_chat/{msgId}` | Pesan chat (profil pengirim disimpan turunan di tiap pesan) |
 
 > Semua query yang dipakai aplikasi hanya memakai filter *equality* + *orderBy* satu field, jadi **tidak perlu membuat composite index** secara manual.
 
@@ -164,12 +163,10 @@ Checklist pengujian:
 
 ---
 
-## 7. Catatan Migrasi dari Supabase
+## 7. Catatan Penting
 
-- **User lama harus login ulang** — akun Google dibuat baru di Firebase (auth Supabase tidak bisa dipindah otomatis).
-- **Data cloud lama** (history/favorit/chat di Supabase) tidak otomatis pindah. Data lokal di browser user tetap ada dan akan di-*upload* otomatis ke Firebase saat mereka login (mekanisme *pending/snapshot sync* tetap dipertahankan).
-- Jika ingin memindahkan data cloud lama secara massal, lakukan export dari Supabase (CSV/JSON) lalu import ke Firestore lewat script atau [Firebase CLI](https://firebase.google.com/docs/firestore/quickdata) — namun untuk project pribadi, biasanya cukup biarkan user upload ulang dari sisi client.
-- File lama: `SUPABASE_GUIDE.md`, `storage.md`, dan `CHAT_GUIDE.md` (bagian SQL) sudah tidak berlaku dan ditandai *deprecated*.
+- Data pengguna yang belum login tetap tersimpan lokal di browser dan otomatis di-*upload* ke Firebase saat mereka login berikutnya (mekanisme *pending/snapshot sync*).
+- Detail desain fitur live chat — thread balasan, isolasi komentar per episode, upload gambar & pesan suara — dibahas di [CHAT_GUIDE.md](./CHAT_GUIDE.md).
 
 ---
 

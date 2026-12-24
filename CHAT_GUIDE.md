@@ -1,154 +1,102 @@
-> ⚠️ **DEPRECATED (bagian Supabase/SQL)** — Fitur chat kini berjalan di **Firebase Firestore + Storage**, jadi skema SQL dan setup bucket Supabase di bawah tidak berlaku lagi. Bagian desain fitur (thread, isolasi per episode, upload gambar/voice) masih relevan. Setup terbaru: **[FIREBASE_GUIDE.md](./FIREBASE_GUIDE.md)**.
+# Panduan Fitur Chat Premium, Upload Gambar & Pesan Suara (Firebase)
 
-# Panduan Fitur Chat Premium, Upload Gambar & Pesan Suara (Supabase & SQL Injection Protection Guide)
-
-Dokumen ini menjelaskan rancangan arsitektur, skema database PostgreSQL, konfigurasi Supabase Storage, serta sistem keamanan dan proteksi terhadap serangan **SQL Injection** pada fitur balasan chat (thread), isolasi komentar per episode, pengunggahan gambar, dan pengiriman pesan suara (voice message) di NefuSoft Anime.
+Dokumen ini menjelaskan rancangan arsitektur fitur chat NefuSoft Anime: balasan chat (thread), isolasi komentar per episode, pengunggahan gambar, pengiriman pesan suara (voice message), serta sistem keamanannya di atas **Firebase Firestore & Storage**. Setup backend lengkap (project, login, rules) ada di [FIREBASE_GUIDE.md](./FIREBASE_GUIDE.md).
 
 ---
 
-## 1. Apakah Supabase Mampu untuk Fitur Ini?
+## 1. Kenapa Firebase untuk Fitur Ini?
 
-**Sangat Mampu!** Supabase menyediakan semua komponen backend yang kita butuhkan secara instan:
-1. **PostgreSQL Database**: Mendukung relasi *self-referencing* (untuk fitur balasan chat/thread), kolom teks untuk menyimpan tautan gambar & pesan suara, serta pemisahan ruang komentar menggunakan filter dinamis `episode_id`.
-2. **Supabase Storage**: Tempat penyimpanan (bucket) objek berkas untuk berkas gambar (`.jpg`, `.png`, dll.) dan rekaman suara (`.webm`, `.mp3`) yang aman dan dilengkapi kebijakan akses RLS (Row Level Security).
-3. **Realtime Engine**: Mengalirkan pesan baru, gambar baru, dan pesan suara baru secara instan kepada pengguna lain yang sedang berada di ruangan chat yang sama.
+Firebase menyediakan semua komponen backend yang kita butuhkan secara instan:
 
----
-
-## 2. Proteksi SQL Injection (Bagaimana Supabase Menjaga Keamanan)
-
-### Bagaimana SQL Injection Terjadi di Sistem Tradisional?
-SQL Injection (SQLi) biasanya terjadi pada backend tradisional jika pengembang merangkai query database menggunakan penggabungan string langsung (string concatenation), misalnya:
-```sql
--- VULNERABLE SQL (TIDAK AMAN)
-SELECT * FROM live_chat WHERE message = 'user_input';
-```
-Jika `user_input` diisi dengan `hello'; DROP TABLE live_chat; --`, database akan mengeksekusi perintah penghapusan tabel tersebut.
-
-### Bagaimana Supabase & PostgREST Melindungi Kita Secara Otomatis?
-Supabase menggunakan **PostgREST** sebagai jembatan API untuk mengakses database PostgreSQL. Saat Anda memanggil SDK klien Supabase seperti:
-```javascript
-const { data, error } = await supabase
-  .from('live_chat')
-  .insert([{ message: newMessage, image_url: imgUrl, audio_url: audioUrl }]);
-```
-1. **Query Terparameterisasi (Parameterized Queries)**: SDK Supabase **tidak pernah** merangkai string SQL di sisi klien. SDK ini mengirimkan data sebagai payload JSON yang aman via HTTPS POST ke PostgREST. PostgREST kemudian menerjemahkannya ke dalam query SQL menggunakan *parameter binding* (misal: `$1`, `$2`, `$3`). Input pengguna diperlakukan murni sebagai nilai data, bukan kode instruksi SQL yang bisa dieksekusi. Oleh karena itu, serangan SQL Injection melalui kolom pesan, URL gambar, ataupun URL audio **100% mustahil terjadi**.
-2. **Postgres Row Level Security (RLS)**: Bahkan jika penyerang mencoba memanipulasi parameter HTTP API melalui eksploitasi di tingkat protokol, kebijakan RLS di tingkat database akan memotong akses mereka. RLS memastikan bahwa data user_id yang dikirimkan harus sama dengan identitas asli pengguna yang terverifikasi secara kriptografis melalui JWT token (`auth.uid() = user_id`).
+1. **Cloud Firestore**: Dokumen JSON fleksibel untuk pesan chat dengan filter `anime_id` + `episode_id` (pemisahan ruang per episode), field `parent_id` untuk relasi balasan (thread), serta field `image_url` / `audio_url` untuk lampiran.
+2. **Firebase Storage**: Penyimpanan objek untuk berkas gambar (`.jpg`, `.png`, dll.) dan rekaman suara (`.webm`, `.mp3`) dengan kebijakan akses berbasis *Security Rules*.
+3. **Realtime (`onSnapshot`)**: Mengalirkan pesan baru, gambar baru, dan pesan suara baru secara instan kepada pengguna lain yang sedang berada di ruangan chat yang sama — tanpa perlu komponen realtime terpisah.
 
 ---
 
-## 3. Langkah-Langkah Setup di Dashboard Supabase (SQL Editor)
+## 2. Sistem Keamanan (Anti Injeksi & Akses Sembarangan)
 
-Silakan masuk ke **Dashboard Supabase** Anda, buka menu **SQL Editor**, buat query baru (klik *New Query*), lalu jalankan seluruh perintah SQL di bawah ini:
+### Tidak Ada SQL — Serangan SQL Injection Tidak Berlaku
 
-### A. Memperbarui Tabel `live_chat` (Kolom & Relasi Baru)
-Jalankan SQL berikut untuk menambahkan fitur balasan, isolasi episode, pengiriman gambar, dan pesan suara:
+Firestore **bukan database SQL**. Semua interaksi lewat SDK berbasis dokumen (JSON) dan RPC terstruktur, bukan string query yang dirangkai. Input seperti `'; DROP TABLE live_chat; --` diperlakukan murni sebagai **nilai teks biasa** dan dirender apa adanya di layar — mustahil mengeksekusi perintah apa pun.
 
-```sql
--- 1. Tambahkan kolom baru ke tabel live_chat jika belum ada
-alter table public.live_chat
-add column if not exists parent_id uuid,
-add column if not exists episode_id text,
-add column if not exists image_url text,
-add column if not exists audio_url text;
+### Lapisan Keamanan yang Aktif
 
--- 2. Tambahkan Foreign Key Constraint self-referencing untuk parent_id (Fitur Balasan/Thread)
--- Ini memastikan jika pesan induk dihapus, balasan di bawahnya otomatis terhapus (cascade)
-alter table public.live_chat drop constraint if exists live_chat_parent_id_fkey;
-
-alter table public.live_chat
-add constraint live_chat_parent_id_fkey
-foreign key (parent_id)
-references public.live_chat(id)
-on delete cascade;
-
--- 3. Perbarui RLS (Row Level Security) Policies untuk Tabel live_chat
-drop policy if exists "Anyone can read live chat" on public.live_chat;
-drop policy if exists "Authenticated users can insert their own chat" on public.live_chat;
-
--- Kebijakan Membaca Chat/Komentar (Semua orang termasuk tamu bisa membaca komentar)
-create policy "Anyone can read live chat"
-on public.live_chat for select
-using (true);
-
--- Kebijakan Mengirim Chat/Komentar (Hanya pengguna login yang bisa mengirim dan wajib cocok dengan auth.uid)
-create policy "Authenticated users can insert their own chat"
-on public.live_chat for insert
-with check (auth.uid() = user_id);
-
--- 4. Berikan hak akses kepada klien API
-grant select, insert on table public.live_chat to anon, authenticated, service_role;
-```
+1. **Security Rules (server-side)**: Setiap baca/tulis dinilai oleh rules di server Firebase. Untuk live chat (lihat [FIREBASE_GUIDE.md §4](./FIREBASE_GUIDE.md)):
+   - *Read* publik boleh (tamu bisa membaca komentar).
+   - *Create* hanya boleh untuk user login, dan `user_id` pada pesan **wajib sama** dengan `request.auth.uid` — manipulasi `user_id` lewat request manual akan ditolak server.
+   - Pesan dibatasi maksimal **300 karakter**, bertipe string.
+   - *Update/Delete* chat **dilarang total** (pesan bersifat permanen).
+2. **Validasi tipe field**: Rules memaksa `message` bertipe `string` — payload aneh (objek/array) langsung ditolak sebelum tersimpan.
+3. **Storage Rules**: Upload hanya untuk user login, ukuran maksimal **10 MB** per berkas.
 
 ---
 
-### B. Konfigurasi Supabase Storage untuk Gambar & Pesan Suara
-Untuk menyimpan lampiran gambar dan pesan suara, kita memerlukan sebuah Storage Bucket publik bernama `chat_attachments`. Jalankan perintah SQL berikut di **SQL Editor** Supabase Anda untuk menginisialisasi bucket dan hak akses keamanannya secara otomatis:
+## 3. Struktur Data Chat di Firestore
 
-```sql
--- 1. Daftarkan bucket baru bernama 'chat_attachments'
-insert into storage.buckets (id, name, public)
-values ('chat_attachments', 'chat_attachments', true)
-on conflict (id) do nothing;
+Collection `live_chat` — satu dokumen per pesan:
 
--- 2. Hapus kebijakan lama jika ada untuk mencegah konflik duplikasi
-drop policy if exists "Attachment files are publicly accessible" on storage.objects;
-drop policy if exists "Authenticated users can upload attachments" on storage.objects;
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `user_id` | string | UID pengirim (dicek rules terhadap `auth.uid`) |
+| `anime_id` | string | ID anime, atau `'global'` untuk ruang global |
+| `episode_id` | string \| null | Nomor episode, atau `null` untuk komentar global |
+| `parent_id` | string \| null | ID dokumen pesan induk (fitur balasan/thread) |
+| `user_name` | string | Nama pengirim (snapshots, tampil tanpa join) |
+| `user_avatar` | string | Foto profil pengirim saat mengirim |
+| `user_level` | number | Level pengirim saat mengirim |
+| `message` | string | Isi teks pesan (maks 300 karakter) |
+| `image_url` | string \| null | URL lampiran gambar di Storage |
+| `audio_url` | string \| null | URL pesan suara di Storage |
+| `created_at` | string | Waktu kirim (ISO 8601) |
 
--- 3. Buat Kebijakan Akses Baca (Siapa saja bisa melihat gambar & mendengar pesan suara)
-create policy "Attachment files are publicly accessible"
-on storage.objects for select
-using (bucket_id = 'chat_attachments');
+**Folder Storage**: `images/` (gambar) dan `voice/` (rekaman suara).
 
--- 4. Buat Kebijakan Akses Upload (Hanya pengguna login yang boleh mengunggah berkas)
-create policy "Authenticated users can upload attachments"
-on storage.objects for insert
-with check (
-    bucket_id = 'chat_attachments'
-    and auth.role() = 'authenticated'
-);
-
--- 5. Berikan hak akses (grants) pada tabel storage agar API berfungsi lancar
-grant select, insert, update, delete on table storage.objects to anon, authenticated, service_role;
-grant select, insert, update, delete on table storage.buckets to anon, authenticated, service_role;
-```
+> Profil pengirim disimpan turunan (*denormalized*) di tiap pesan agar tampilan chat tidak perlu membaca collection profil untuk setiap pesan. Nama/level terbaru tetap ditampilkan lewat batch-fetch + cache 60 detik (`fetchProfilesByUserIds` di `src/utils/profileManager.js`).
 
 ---
 
-## 4. Panduan Pengujian & Simulasi Serangan SQL Injection
+## 4. Panduan Pengujian Keamanan
 
-Untuk membuktikan ketangguhan sistem terhadap serangan SQL Injection pada fitur chat baru ini, Anda dapat mencoba memasukkan input uji coba berikut di kolom masukan komentar:
+Untuk membuktikan ketangguhan sistem, coba input uji berikut di kolom komentar:
 
-### Tes 1: Payload SQL Injection Klasik di Kolom Pesan
-Ketik pesan berikut di ruang obrolan, lalu kirimkan:
+### Tes 1: Payload injeksi klasik di kolom pesan
+Ketik pesan berikut, lalu kirim:
 ```text
 '; DROP TABLE live_chat; --
 ```
-* **Hasil yang Diharapkan**: Pesan terkirim dan dirender apa adanya di layar sebagai string teks murni. Tabel `live_chat` tetap aman dan tidak terhapus karena PostgREST menggunakan parameter binding yang memperlakukan input tersebut 100% sebagai nilai data string, bukan perintah SQL.
+* **Hasil yang diharapkan**: Pesan terkirim dan dirender apa adanya sebagai teks biasa. Tidak ada yang terhapus — Firestore tidak punya "tabel" yang bisa dipanggil dari isi pesan.
 
-### Tes 2: Manipulasi URL File Upload
-Jika peretas mencoba mengirim request manual dengan menyuntikkan karakter kutip satu pada kolom `image_url` atau `audio_url`:
+### Tes 2: Manipulasi `user_id` via request manual
+Kirim dokumen dengan `user_id` milik orang lain (mis. lewat console/REST dengan token milikmu):
 ```json
 {
-  "message": "Coba suntik URL gambar",
-  "image_url": "https://supabase.co/storage/images/123.jpg'; DELETE FROM profiles; --"
+  "user_id": "uid-orang-lain",
+  "message": "palsu"
 }
 ```
-* **Hasil yang Diharapkan**: Request akan diproses dengan aman. Nilai URL yang disusupi akan disimpan utuh sebagai string alamat gambar tanpa mengganggu perintah query SQL utama, mencegah kebocoran data.
+* **Hasil yang diharapkan**: Request **ditolak** Security Rules dengan error `permission-denied`, karena `user_id` tidak sama dengan `request.auth.uid`.
+
+### Tes 3: Pesan terlalu panjang
+Kirim pesan > 300 karakter:
+* **Hasil yang diharapkan**: Ditolak rules (`message.size() <= 300`).
 
 ---
 
-## 5. Cara Kerja Fitur Baru di NefuSoft
+## 5. Cara Kerja Fitur Chat di NefuSoft
 
 1. **Pemisahan Ruang Komentar per Episode**:
-   - Live Chat utama (global) memanggil `<LiveChat animeId={id} />` (tanpa `episodeId`). Kolom `episode_id` bernilai `null` di database.
-   - Komentar Episode (pada halaman Watch) memanggil `<LiveChat animeId={id} episodeId={currentEpNum} />`. Semua data terekam secara terisolasi berdasarkan nomor episode, mencegah episode 3 dan episode 4 bercampur.
+   - Live Chat utama (global) memanggil `<LiveChat animeId={id} />` (tanpa `episodeId`). Field `episode_id` bernilai `null`.
+   - Komentar Episode (halaman Watch) memanggil `<LiveChat animeId={id} episodeId={currentEpNum} />`. Query Firestore menyaring `anime_id` + `episode_id`, sehingga episode 3 dan episode 4 tidak pernah bercampur.
+   - Floating chat punya tab per ruangan: **Global** (`anime_id='global'`), **Anime**, dan **Eps** — masing-masing dengan filter yang sama.
 2. **Fitur Balasan (Replies)**:
-   - Pengguna mengklik tombol **Balas** pada komentar manapun. Banner "Membalas @username" akan muncul di atas input teks.
-   - Saat dikirim, `parent_id` dari pesan induk akan disimpan, dan balasan dirender secara rapi meluncur menjorok di bawah komentar induk.
+   - Pengguna mengklik tombol **Balas** pada komentar manapun. Banner "Membalas @username" muncul di atas input teks.
+   - Saat dikirim, `parent_id` pesan induk ikut tersimpan, dan balasan dirender menjorok di bawah komentar induk.
 3. **Pesan Suara (Voice Message)**:
-   - Menekan tombol Mikrofon meminta akses mic perangkat, merekam suara secara real-time dengan penghitung waktu visual yang elegan.
-   - Menekan **Kirim** mengunggah rekaman `.webm` ke folder `voice/` di bucket `chat_attachments` dan memutarnya melalui Audio Player kustom yang didesain premium.
+   - Tombol Mikrofon meminta akses mic, merekam suara real-time dengan penghitung waktu visual.
+   - **Kirim** mengunggah rekaman `.webm` ke folder `voice/` di Firebase Storage, lalu pesan `🎤 Pesan Suara` dikirim dengan `audio_url`-nya dan diputar lewat Audio Player kustom.
 4. **Kirim Gambar**:
-   - Menekan tombol Gambar membuka galeri file perangkat Anda.
-   - Setelah memilih gambar, pratinjau mini akan muncul. Saat dikirim, gambar diunggah ke folder `images/` di bucket `chat_attachments` dan ditampilkan sebagai kartu visual beresolusi tinggi di ruang chat yang dapat diperbesar menggunakan efek premium Lightbox modal.
+   - Tombol Gambar membuka galeri perangkat; pratinjau mini muncul sebelum kirim.
+   - Saat dikirim, gambar diunggah ke folder `images/` dan ditampilkan sebagai kartu visual yang bisa diperbesar (Lightbox modal).
+5. **Realtime**:
+   - Kedua komponen chat (`LiveChat` & `FloatingLiveChat`) berlangganan `onSnapshot` pada query ruangannya. Pesan baru dari user lain langsung muncul tanpa refresh, termasuk lampiran gambar/suara.

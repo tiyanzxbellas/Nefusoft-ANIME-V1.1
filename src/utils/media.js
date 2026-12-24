@@ -5,7 +5,7 @@
 // poster sering kosong. Sekarang:
 //   - URL yang sudah lewat API sendiri (apisoft.tiyan.my.id) dipakai apa adanya
 //   - aset animein  -> diproxy API sendiri /v1/img (cache 24 jam, jauh lebih cepat)
-//   - host lain (manga/donghua/supabase) -> tetap lewat worker seperti sebelumnya
+//   - host lain (manga/donghua/dll) -> tetap lewat worker seperti sebelumnya
 export const API_ORIGIN = 'https://apisoft.tiyan.my.id';
 const WORKER = 'https://cf.tiyanstores.workers.dev/?url=';
 
