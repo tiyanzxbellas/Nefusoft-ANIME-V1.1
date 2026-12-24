@@ -1,86 +1,174 @@
-# Panduan Integrasi Firebase, Google Login & Real-time (History, Level, Favorit, Live Chat)
+# 📖 Panduan Lengkap Setup Firebase untuk Pemula (Langkah demi Langkah)
 
-Dokumen ini menjelaskan langkah-langkah lengkap untuk menyiapkan backend **Firebase** (pengganti Supabase) untuk aplikasi streaming NefuSoft Anime: autentikasi **Google Login**, database **Firestore** (History, Level, Favorit, Live Chat), **Realtime**, dan **Storage** untuk lampiran chat.
+Panduan ini ditulis **sedetail mungkin** untuk kamu yang baru pertama kali pakai Firebase: setiap langkah menyebut **tombol mana yang diklik**, **di menu mana letaknya**, **hasilnya seperti apa**, dan **ditaruh di file mana**. Ikuti urutannya dari atas ke bawah — total sekitar **15 menit**.
 
-> **Kenapa Firebase?** Project Supabase free tier otomatis *pause* bila tidak ada aktivitas selama 7 hari. **Firebase (plan Spark/gratis) tidak memiliki aturan pause** — project tetap hidup terus tanpa perlu diapa-apakan.
+> **Kenapa Firebase?** Plan gratis (Spark) **tidak pernah di-pause** — tidak ada aturan "project mati karena 7 hari tidak dibuka". Kuota gratis hanya di-reset setiap hari.
+
+**Yang akan kamu dapatkan setelah mengikuti panduan ini:**
+- ✅ Login Google berfungsi
+- ✅ Profil, Level, Favorit, History tersimpan di cloud & sinkron antar device
+- ✅ Live Chat (termasuk kirim gambar & pesan suara) berfungsi realtime
 
 ---
 
-## 1. Setup Firebase Project
+## 🗂️ Daftar Isi
 
-1. Buka [Firebase Console](https://console.firebase.google.com) dan buat project baru (contoh: `nefusoft-anime`). Google Analytics boleh dilewati.
-2. Setelah project jadi, klik ikon **Web** (`</>`) untuk mendaftarkan aplikasi web. Beri nama (contoh: `nefusoft-web`).
-3. Firebase akan menampilkan konfigurasi SDK. **Catat keenam nilai ini** — akan dipakai di langkah 3:
+| Langkah | Isi | Estimasi |
+|---|---|---|
+| 1 | Buat Project Firebase | 2 menit |
+| 2 | Daftarkan Aplikasi Web & Ambil 6 Kode Config | 2 menit |
+| 3 | Aktifkan Login Google + Daftarkan Domain | 3 menit |
+| 4 | Buat File `.env` dan Isi 6 Kode Config | 2 menit |
+| 5 | Buat Database Firestore + Tempel Rules | 3 menit |
+| 6 | Buat Storage (untuk Gambar & Voice Chat) + Tempel Rules | 2 menit |
+| 7 | Uji Coba Semua Fitur | 3 menit |
+| 8 | (Untuk Deploy) Pasang Variabel di Vercel | 2 menit |
+| — | Peta Kode & Tabel Masalah Umum | referensi |
 
-   | Nilai Firebase | Variabel Environment |
+**Prasyarat:** punya akun Google, terminal/`cmd` terbuka di folder project, dan editor kode (disarankan [VS Code](https://code.visualstudio.com)).
+
+---
+
+## Langkah 1 — Buat Project Firebase
+
+1. Buka browser, kunjungi **https://console.firebase.google.com** → login dengan akun Google kamu.
+2. Kamu akan masuk ke halaman **"Your projects"** (halaman utama daftar project). Klik tombol besar **`+ Add project`** (kartu dengan tanda plus).
+3. **Project name**: ketik apa saja, contoh: `nefusoft-anime` → klik **`Continue`**.
+4. **Google Analytics**: geser toggle ke **Off** (boleh dimatikan, tidak wajib) → klik **`Create project`**.
+5. Tunggu beberapa detik sampai muncul **"Your new project is ready"** → klik **`Continue`**.
+
+> ✅ **Hasil:** kamu sekarang berada di Dashboard project Firebase (halaman *Project Overview*).
+
+---
+
+## Langkah 2 — Daftarkan Aplikasi Web & Ambil 6 Kode Config
+
+Kita perlu **6 nilai config** untuk disimpan nanti. Cara mendapatkannya:
+
+1. Di halaman *Project Overview*, lihat bagian tengah bertuliskan **"Get started by adding Firebase to your app"** → klik ikon **`</>`** (ikon Web / HTML).
+   - *Jika ikonnya tidak ada:* klik ikon **gear ⚙ `Project settings`** di pojok kiri sidebar (tepat di bawah nama project) → pastikan tab **`Your apps`** terbuka → klik ikon **`</>`**.
+2. **App nickname**: ketik `nefusoft-web` → klik tombol **`Register app`**.
+3. Langsung muncul blok kode JavaScript seperti ini:
+
+   ```js
+   const firebaseConfig = {
+     apiKey: "AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+     authDomain: "nefusoft-anime.firebaseapp.com",
+     projectId: "nefusoft-anime",
+     storageBucket: "nefusoft-anime.appspot.com",
+     messagingSenderId: "123456789012",
+     appId: "1:123456789012:web:abcdef123456"
+   };
+   ```
+
+4. **Cocokkan setiap baris ke variabel environment** (tabel ini yang nanti kamu isi di Langkah 4):
+
+   | Baris di blok kode | Nama variabel yang harus kamu catat |
    |---|---|
-   | `apiKey` | `VITE_FIREBASE_API_KEY` |
-   | `authDomain` | `VITE_FIREBASE_AUTH_DOMAIN` |
-   | `projectId` | `VITE_FIREBASE_PROJECT_ID` |
-   | `storageBucket` | `VITE_FIREBASE_STORAGE_BUCKET` |
-   | `messagingSenderId` | `VITE_FIREBASE_MESSAGING_SENDER_ID` |
-   | `appId` | `VITE_FIREBASE_APP_ID` |
+   | `apiKey:` | `VITE_FIREBASE_API_KEY` |
+   | `authDomain:` | `VITE_FIREBASE_AUTH_DOMAIN` |
+   | `projectId:` | `VITE_FIREBASE_PROJECT_ID` |
+   | `storageBucket:` | `VITE_FIREBASE_STORAGE_BUCKET` |
+   | `messagingSenderId:` | `VITE_FIREBASE_MESSAGING_SENDER_ID` |
+   | `appId:` | `VITE_FIREBASE_APP_ID` |
 
-> Nilai config ini **bukan rahasia** — memang dirancang untuk dibaca publik dari sisi client. Keamanan justru diatur lewat *Security Rules* (langkah 5 & 6).
+5. **Salin nilainya** (bagian di dalam tanda kutip) ke catatan/teks editor dulu — atau ingat lokasinya, karena nanti bisa dibuka lagi kapan saja lewat: **gear ⚙ `Project settings` → tab `Your apps` → bagian `SDK setup and configuration`**.
+6. Klik **`Continue to console`**.
 
----
-
-## 2. Aktifkan Login Google
-
-1. Di Firebase Console buka **Authentication → Get started → Sign-in method**.
-2. Klik **Google** → **Enable** → **Save**.
-   - Firebase otomatis menyediakan *Web client ID* bawaan, jadi **tidak perlu** lagi mendaftarkan OAuth client di Google Cloud Console seperti cara lama di Supabase.
-   - (Opsional) Jika punya OAuth client sendiri, Anda bisa mengisikan Client ID/Client Secret di pengaturan provider.
-
-### Authorized Domains (WAJIB)
-
-Buka **Authentication → Settings → Authorized domains** dan tambahkan:
-
-- `localhost` (sudah ada bawaan, untuk development)
-- Domain produksi Anda, misal `nefusoft.vercel.app` atau domain custom
-- Domain *preview* bila dipakai (contoh: `*.e2b.app`)
-
-Jika domain tidak terdaftar, login Google akan error `auth/unauthorized-domain`.
+> ⚠️ **Catatan:** keenam nilai ini **bukan rahasia** — memang dirancang untuk dibaca dari browser. Keamanan justru diatur di **Security Rules** (Langkah 5 & 6).
 
 ---
 
-## 3. Konfigurasi Environment Variables
+## Langkah 3 — Aktifkan Login Google + Daftarkan Domain
 
-Buat file `.env` di root project (bisa salin dari `.env.example`):
+### A. Aktifkan metode Google
 
-```bash
-cp .env.example .env
-```
+1. Di sidebar kiri, cari grup menu **`Build`** → klik **`Authentication`** → klik tombol **`Get started`** (jika pertama kali).
+2. Klik tab **`Sign-in method`** (di bagian atas halaman).
+3. Klik baris **`Google`** (ada di daftar *Native providers*) → geser toggle **`Enable`** ke posisi **ON** → klik tombol **`Save`** di pojok kanan atas.
 
-Lalu isi dengan nilai dari langkah 1:
+> ✅ **Hasil:** di daftar Sign-in method, baris Google sekarang berstatus **Enabled**. Tidak perlu mengisi Client ID apa pun — Firebase sudah menyediakannya otomatis.
 
-```env
-VITE_API_BASE=https://apisoft.tiyan.my.id/v1
+### B. Daftarkan domain web kamu (WAJIB)
 
-VITE_FIREBASE_API_KEY=AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-VITE_FIREBASE_AUTH_DOMAIN=project-anda.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=project-anda
-VITE_FIREBASE_STORAGE_BUCKET=project-anda.appspot.com
-VITE_FIREBASE_MESSAGING_SENDER_ID=123456789012
-VITE_FIREBASE_APP_ID=1:123456789012:web:abcdef123456
-```
+Firebase hanya mengizinkan login dari domain yang terdaftar. Kalau dilewati, login akan error `auth/unauthorized-domain`.
 
-Untuk deployment di **Vercel**: tambahkan keenam variabel `VITE_FIREBASE_*` di **Project Settings → Environment Variables**, lalu *redeploy*.
+1. Masih di menu Authentication, klik tab **`Settings`** (di sebelah *Sign-in method*).
+2. Scroll ke bagian **`Authorized domains`** → klik tombol **`Add domain`**.
+3. Tambahkan domain kamu satu per satu, contoh:
+   - **Domain produksi Vercel**: `nefusoft.vercel.app` (ganti dengan nama project Vercel kamu) atau domain custom kamu (misal `nefusoft.my.id`)
+   - **Domain preview** yang dipakai untuk mencoba (lihat alamat di browser saat preview, misal `xxxx-sandbox.e2b.app`) — isikan domain utamanya saja tanpa subdomain angka di depan, atau sesuaikan dengan yang tertulis di Firebase saat error.
+   - `localhost` — biasanya **sudah ada** secara bawaan, tidak perlu ditambah lagi.
+4. Klik **`Add`** untuk menyimpan.
+
+> ⚠️ Setiap kali site dibuka dari domain baru (mis. ganti domain Vercel), domain baru **harus ditambahkan lagi di sini**.
 
 ---
 
-## 4. Buat Database Firestore
+## Langkah 4 — Buat File `.env` dan Isi 6 Kode Config
 
-1. Di Firebase Console buka **Firestore Database → Create database**.
-2. Pilih **Production mode** (keamanan rules aktif) dan region terdekat (mis. `asia-southeast1` / Singapore).
-3. Setelah database jadi, buka tab **Rules** dan tempel seluruh perintah berikut, lalu **Publish**:
+Sekarang 6 kode dari Langkah 2 dipasang ke project.
+
+1. Buka terminal/`cmd` **di folder root project** (folder yang berisi `package.json`). Salin perintah sesuai sistem kamu:
+
+   | Sistem | Perintah |
+   |---|---|
+   | Windows (CMD/PowerShell) | `copy .env.example .env` |
+   | Mac / Linux | `cp .env.example .env` |
+
+2. Buka file **`.env`** yang baru dibuat pakai VS Code (klik file di panel kiri).
+3. Isi isinya seperti ini (sudah ada isinya dari template, tinggal ganti 6 nilai dari Langkah 2):
+
+   ```env
+   VITE_API_BASE=https://apisoft.tiyan.my.id/v1
+
+   VITE_FIREBASE_API_KEY=AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+   VITE_FIREBASE_AUTH_DOMAIN=nefusoft-anime.firebaseapp.com
+   VITE_FIREBASE_PROJECT_ID=nefusoft-anime
+   VITE_FIREBASE_STORAGE_BUCKET=nefusoft-anime.appspot.com
+   VITE_FIREBASE_MESSAGING_SENDER_ID=123456789012
+   VITE_FIREBASE_APP_ID=1:123456789012:web:abcdef123456
+   ```
+
+4. **Aturan penulisan yang benar:**
+   - Nama file harus persis **`.env`** — bukan `env`, bukan `.env.txt`. (Di Windows kalau pakai Notepad, pilih *Save As* → *All Files* → nama `.env`.)
+   - **Jangan** pakai tanda kutip `"` atau `'` di nilai.
+   - Jangan ada spasi di akhir baris, jangan menghapus tanda `=`.
+5. **Simpan** file (`Ctrl+S`).
+6. Jalankan aplikasi:
+   ```bash
+   npm install   # sekali saja jika belum pernah
+   npm run dev
+   ```
+   Lalu buka `http://localhost:5173`.
+   - Kalau server dev sedang jalan saat kamu mengubah `.env`, biasanya Vite restart otomatis. Kalau ragu: tekan `Ctrl+C` lalu `npm run dev` ulang.
+
+> ✅ **Cara memastikan config sudah benar:** buka aplikasi → tekan **F12** → tab **Console**. Jika **tidak** ada warning kuning berbunyi *"Firebase config is missing..."*, berarti sudah benar. Jika masih muncul, nilai di `.env` belum kebaca — cek lagi nama file & nama variabelnya harus persis seperti contoh.
+
+---
+
+## Langkah 5 — Buat Database Firestore + Tempel Rules
+
+### A. Buat database
+
+1. Di sidebar kiri, grup **`Build`** → klik **`Firestore Database`** → klik tombol **`Create database`**.
+2. Pilih **`Start in production mode`** (mode aman — akses ditolak sampai kita pasang rules sendiri) → klik **`Next`**.
+3. **Location**: pilih **`asia-southeast1 (Singapore)`** (paling dekat dengan Indonesia) → klik **`Enable`**.
+4. Tunggu beberapa detik sampai database siap.
+
+> ✅ **Hasil:** tab **`Data`** terbuka dan menampilkan collection kosong. **Tidak perlu membuat tabel/collection apa pun** — Firestore otomatis membuat collection saat pertama kali ada data yang ditulis.
+
+### B. Pasang Security Rules (keamanan data)
+
+1. Klik tab **`Rules`** (di sebelah tab *Data*).
+2. Klik tombol **`Edit rules`** (atau langsung klik di dalam kotak kode) → **hapus semua isi bawaan** → tempel kode berikut:
 
 ```javascript
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Profil: siapa pun boleh baca (dipakai untuk menampilkan nama/level di live chat),
+    // Profil: siapa pun boleh baca (untuk menampilkan nama & level di live chat),
     // hanya pemilik yang boleh membuat/memperbarui.
     match /profiles/{userId} {
       allow read: if true;
@@ -89,7 +177,7 @@ service cloud.firestore {
     }
 
     // Data privat per user: favorites dan watch_history
-    // Struktur: users/{uid}/favorites/{animeId} dan users/{uid}/watch_history/{animeId__episode}
+    // Struktur: users/{uid}/favorites/{animeId} dan users/{uid}/watch_history/{animeId}__{episode}
     match /users/{userId}/{collection}/{docId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
@@ -107,27 +195,38 @@ service cloud.firestore {
 }
 ```
 
-**Tidak perlu membuat collection/table secara manual** — Firestore bersifat *schema-less*, collection dibuat otomatis saat pertama kali ada data yang ditulis.
+3. Klik tombol **`Publish`**. Tunggu sampai muncul konfirmasi bahwa rules diterbitkan.
 
-### Struktur Data (pengganti tabel Supabase)
+**Apa arti rules di atas (biar kamu paham, bukan cuma tempel):**
+- **`profiles`** — semua orang boleh *melihat* nama/level (dipakai di live chat), tapi hanya pemilik akunnya yang boleh *mengubah* profilnya.
+- **`users/{uid}/...`** — isi hati-hati: data favorit & history **hanya bisa dibaca/ditulis oleh pemiliknya sendiri** (`request.auth.uid == userId`), user lain tidak akan bisa menyentuhnya.
+- **`live_chat`** — semua orang boleh *baca* komentar (tamu pun bisa melihat chat), tapi hanya user login yang boleh *menulis*, `user_id` di pesan **wajib sama** dengan pemilik akun (mencegah pesan menyamar jadi orang lain), maksimal 300 karakter, dan pesan **tidak bisa diubah/dihapus**.
 
-| Supabase (PostgreSQL) | Firebase Firestore |
+> 📌 **Tidak perlu membuat index manual.** Semua query yang dipakai aplikasi ini hanya filter sederhana + pengurutan satu field, jadi Firestore tidak akan meminta composite index.
+
+### C. Struktur data (untuk referensi)
+
+| Path di Firestore | Isi |
 |---|---|
-| tabel `profiles` (PK `id`) | collection `profiles/{uid}` |
-| tabel `favorites` (unique `user_id+anime_id`) | subcollection `users/{uid}/favorites/{animeId}` |
-| tabel `watch_history` (unique `user_id+anime_id+episode_index`) | subcollection `users/{uid}/watch_history/{animeId}__{episode}` |
-| tabel `live_chat` + join `profiles` | collection `live_chat` (profil pengirim disimpan turunan di tiap pesan) |
-| Realtime `postgres_changes` | `onSnapshot` Firestore (realtime bawaan) |
-
-> Semua query yang dipakai aplikasi hanya memakai filter *equality* + *orderBy* satu field, jadi **tidak perlu membuat composite index** secara manual.
+| `profiles/{uid}` | Profil user: `username`, `avatar_url`, `level`, `watched_count` |
+| `users/{uid}/favorites/{animeId}` | Favorit (doc id = `anime_id`) |
+| `users/{uid}/watch_history/{animeId}__{episode}` | Riwayat tontonan (doc id = `anime_id__episode_index`) |
+| `live_chat/{msgId}` | Pesan chat + info pengirim turunan |
 
 ---
 
-## 5. Aktifkan Storage (Lampiran Chat)
+## Langkah 6 — Buat Storage (Gambar & Voice Chat) + Tempel Rules
 
-1. Buka **Storage → Get started → Production mode → Next → Done**.
-   - Jika diminta memilih paket: plan **Spark (free)** sudah cukup; jika form memaksa upgrade Blaze, Blaze tetap memiliki kuota gratis (usage-based) dan aman dipakai.
-2. Buka tab **Rules** dan tempel:
+### A. Buat Storage
+
+1. Di sidebar kiri, grup **`Build`** → klik **`Storage`** → klik tombol **`Get started`**.
+2. Pilih **`Production mode`** → klik **`Next`**.
+3. Jika ditanya **location**, pilih **`asia-southeast1 (Singapore)`** (sama dengan Firestore) → klik **`Done`** / **`Save`**.
+4. ⚠️ **Jika muncul popup menawarkan upgrade ke paket `Blaze`**: plan **Spark (gratis) sudah cukup** untuk Storage. Jika form-nya hanya menawarkan (ada tombol batal/kembali), tetap di Spark. Jika benar-benar **dipaksa** memilih Blaze untuk membuat bucket, pilih saja — Blaze tetap punya **kuota gratis**, jadi selama pemakaian kamu di dalam kuota, biayanya **$0**.
+
+### B. Pasang Security Rules Storage
+
+1. Setelah bucket jadi, klik tab **`Rules`** → **`Edit rules`** → hapus isi bawaan → tempel:
 
 ```javascript
 rules_version = '2';
@@ -142,44 +241,99 @@ service firebase.storage {
 }
 ```
 
-Struktur folder mengikuti kode (`images/` dan `voice/`). URL hasil `getDownloadURL()` mengandung token akses sehingga bisa dibagikan ke semua user di pesan chat.
+2. Klik **`Publish`**.
+
+> ✅ **Hasil:** folder `images/` (gambar) dan `voice/` (rekaman suara) akan **terbentuk otomatis** saat upload pertama kali — tidak perlu dibuat manual.
 
 ---
 
-## 6. Jalankan & Uji Coba
+## Langkah 7 — Uji Coba Semua Fitur
 
-```bash
-npm install
-npm run dev
-```
+Buka aplikasi (`npm run dev` → `http://localhost:5173`) dan ikuti checklist:
 
-Checklist pengujian:
+| # | Fitur | Cara Menguji | ✅ Jika berhasil |
+|---|---|---|---|
+| 1 | **Login Google** | Klik ikon orang di Navbar (kanan atas) → klik **Masuk dengan Google** | Jendela Google muncul → pilih akun → jendela tertutup & ikon berubah jadi foto profil |
+| 2 | **Profil & Level** | Klik foto profil → *Pengaturan Profil* → ganti username → **Simpan Perubahan** | Alert "Profil berhasil diperbarui!", nama baru muncul |
+| 3 | **Favorit** | Buka salah anime → klik ikon hati | Hati menyala merah; buka tab lain (login yang sama) → hati ikut menyala |
+| 4 | **History** | Tonton beberapa episode sampai progress jalan → buka menu **History** | Episode muncul dengan progress bar; buka di device lain (login sama) → ikut muncul |
+| 5 | **Live Chat** | Buka halaman Watch → scroll ke chat → kirim pesan | Pesan muncul; buka tab lain → pesan muncul realtime tanpa refresh |
+| 6 | **Balasan & Lampiran** | Klik **Balas** di sebuah komentar; kirim gambar & rekam pesan suara | Balasan menjorok; gambar tampil (bisa di-zoom); voice bisa diputar |
 
-- [ ] **Login Google** dari ikon profil di Navbar → berhasil dan popup tertutup.
-- [ ] **Profil** → edit username/avatar → tersimpan, level menyesuaikan jumlah riwayat.
-- [ ] **Favorit** → tandai anime, buka tab lain (login sama) → sinkron realtime.
-- [ ] **History** → tonton episode → muncul di halaman History di device lain.
-- [ ] **Live Chat** → kirim pesan, balas (reply), kirim gambar & pesan suara → muncul realtime untuk user lain.
-- [ ] Buka aplikasi lagi setelah beberapa hari → **tidak ada pause/inactive project**. 🎉
+**Jika ada yang gagal:** tekan **F12 → tab Console** → baca pesan merahnya → cari solusinya di **Tabel Masalah Umum** di bawah.
 
----
-
-## 7. Catatan Migrasi dari Supabase
-
-- **User lama harus login ulang** — akun Google dibuat baru di Firebase (auth Supabase tidak bisa dipindah otomatis).
-- **Data cloud lama** (history/favorit/chat di Supabase) tidak otomatis pindah. Data lokal di browser user tetap ada dan akan di-*upload* otomatis ke Firebase saat mereka login (mekanisme *pending/snapshot sync* tetap dipertahankan).
-- Jika ingin memindahkan data cloud lama secara massal, lakukan export dari Supabase (CSV/JSON) lalu import ke Firestore lewat script atau [Firebase CLI](https://firebase.google.com/docs/firestore/quickdata) — namun untuk project pribadi, biasanya cukup biarkan user upload ulang dari sisi client.
-- File lama: `SUPABASE_GUIDE.md`, `storage.md`, dan `CHAT_GUIDE.md` (bagian SQL) sudah tidak berlaku dan ditandai *deprecated*.
+**Uji anti-boncos (opsional):** di kolom chat, ketik `'; DROP TABLE chat; --` lalu kirim — pesan akan tampil sebagai teks biasa, tidak terjadi apa-apa. Itu normal, karena Firestore bukan SQL.
 
 ---
 
-## 8. Kuota Plan Gratis (Spark)
+## Langkah 8 — (Saat Deploy ke Vercel) Pasang Variabel Environment
 
-| Layanan | Kuota gratis (per hari, kecuali disebut lain) |
+Variabel `.env` **tidak ikut ter-push ke GitHub** (sengaja, supaya bersih) — jadi di Vercel harus dipasang manual sekali:
+
+1. Buka project kamu di **Vercel** → klik tab **`Settings`** → menu **`Environment Variables`** (di sidebar kiri).
+2. Tambahkan **7 variabel** ini satu per satu (Key di kiri, Value di kanan, lalu klik **`Add`**):
+   - `VITE_API_BASE` = `https://apisoft.tiyan.my.id/v1`
+   - `VITE_FIREBASE_API_KEY` = (dari Langkah 2)
+   - `VITE_FIREBASE_AUTH_DOMAIN` = (dari Langkah 2)
+   - `VITE_FIREBASE_PROJECT_ID` = (dari Langkah 2)
+   - `VITE_FIREBASE_STORAGE_BUCKET` = (dari Langkah 2)
+   - `VITE_FIREBASE_MESSAGING_SENDER_ID` = (dari Langkah 2)
+   - `VITE_FIREBASE_APP_ID` = (dari Langkah 2)
+3. **Redeploy supaya berlaku:** buka tab **`Deployments`** → klik titik tiga **`⋯`** di deployment teratas → **`Redeploy`** → **`Yes, Redeploy`**.
+   - *Catatan:* mengubah Environment Variables **tidak otomatis** me-deploy ulang — wajib redeploy.
+4. Jangan lupa: **domain Vercel kamu sudah didaftarkan di Authorized domains** (Langkah 3B). Kalau belum, login Google akan error.
+
+---
+
+## 🗺️ Peta Kode (Kalau Mau Tahu "Ini Fitur di File Mana?")
+
+| File | Peran |
 |---|---|
-| Authentication | Login Google gratis (limit proteksi abuse wajar) |
+| `src/utils/firebase.js` | **Jantung backend** — inisialisasi Firebase dari `.env` + helper tombol login Google |
+| `src/utils/profileManager.js` | Ambil/simpan profil, hitung & sinkron **level**, langganan realtime profil |
+| `src/utils/favoritesManager.js` | Simpan **favorit** lokal + sinkron ke cloud + realtime |
+| `src/utils/historyManager.js` | Simpan **history nonton** lokal + sinkron ke cloud + realtime |
+| `src/utils/chatUpload.js` | **Upload gambar & rekaman suara** ke Firebase Storage |
+| `src/components/Navbar.jsx` | Tombol **login/logout**, modal **profil**, ikon favorit di navbar |
+| `src/components/LiveChat.jsx` | **Live chat di halaman Watch** (per anime/episode) |
+| `src/components/FloatingLiveChat.jsx` | **Chat mengambang** (tab Global / Anime / Episode) |
+| `index.html` | Preconnect ke server Firebase (kecepatan koneksi awal) |
+| Security Rules | **Bukan di kode** — ada di Firebase Console (Langkah 5B & 6B) |
+
+---
+
+## 🩺 Tabel Masalah Umum (Troubleshooting)
+
+Buka **F12 → tab Console** untuk melihat pesan error, lalu cocokkan:
+
+| Gejala / Pesan Error | Penyebab | Solusi |
+|---|---|---|
+| Warning kuning: *"Firebase config is missing..."* | File `.env` belum ada / salah nama / nilai belum diisi | Ulangi **Langkah 4** — cek nama file persis `.env` dan 6 variabelnya |
+| Login: muncul error `auth/unauthorized-domain` | Domain yang dibuka belum terdaftar | Tambahkan domain di **Authentication → Settings → Authorized domains** (Langkah 3B) |
+| Login: `auth/operation-not-allowed` | Metode Google belum diaktifkan | Aktifkan di **Authentication → Sign-in method → Google → Enable → Save** (Langkah 3A) |
+| Klik login: popup diblokir peramban | Pemblokir popup browser | Izinkan popup untuk situs ini — otomatis aplikasi juga punya fallback redirect |
+| Login tidak masuk-masuk, error `auth/api-key-not-valid` | Salah salin `apiKey` / ada spuri di `.env` | Cek ulang nilai `VITE_FIREBASE_API_KEY` di Langkah 2 & 4 |
+| Chat/Favorit/History error `permission-denied` | Rules Firestore belum dipasang / salah tempel | Ulangi **Langkah 5B**, pastikan klik **Publish** |
+| Kirim gambar/voice error `storage/unauthorized` | Rules Storage belum dipasang | Ulangi **Langkah 6B**, pastikan klik **Publish** |
+| Data tidak muncul di device lain | Belum login di device itu, atau beda akun Google | Login dengan akun yang sama; cek juga koneksi internet |
+| Setelah ganti `.env`, masih pakai nilai lama | Server dev belum restart | `Ctrl+C` lalu `npm run dev` lagi |
+| Di Vercel: semua error Firebase seperti di atas | Variabel belum dipasang / belum redeploy | Ulangi **Langkah 8** (termasuk Redeploy) |
+
+---
+
+## 💰 Kuota Plan Gratis (Spark)
+
+| Layanan | Kuota gratis |
+|---|---|
+| Authentication (Login Google) | Gratis — limit proteksi abuse yang wajar |
 | Firestore | ±50.000 baca, ±20.000 tulis/hari; 1 GiB penyimpanan |
 | Storage | 5 GiB penyimpanan; 1 GiB unduhan/hari |
 | Realtime (`onSnapshot`) | Mengikuti kuota baca Firestore |
 
-Project **tidak pernah di-pause** karena tidak ada aktivitas — kuota hanya direset setiap hari.
+Project **tidak akan pernah di-pause** karena tidak ada aktivitas — kuota hanya direset setiap hari. Untuk aplikasi skala menengah, kuota ini sangat jarang terlampaui.
+
+---
+
+## ✅ Selesai!
+
+Kalau seluruh checklist Langkah 7 lulus, backend kamu sudah **100% berjalan di Firebase**. Fitur chat lebih detail (thread, isolasi episode) dibahas di [CHAT_GUIDE.md](./CHAT_GUIDE.md).

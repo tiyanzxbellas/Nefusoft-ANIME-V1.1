@@ -181,7 +181,7 @@ const LiveChat = ({ animeId, episodeId = null }) => {
           let list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           list.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
 
-          // Sertakan profil pengirim (batch + cache, pengganti join `profiles(...)` Supabase)
+          // Sertakan profil pengirim (batch + cache, tanpa join relasional)
           const profilesMap = await fetchProfilesByUserIds(list.map((m) => m.user_id));
           list = list.map((m) => {
             const prof = profilesMap.get(m.user_id);
