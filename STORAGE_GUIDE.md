@@ -21,18 +21,20 @@ Panduan ini khusus untuk **penyimpanan file lampiran chat** (gambar & rekaman su
 
 ---
 
-## Langkah 1 — Ambil Project URL + Anon Key
+## Langkah 1 — Ambil Project URL + Publishable Key
 
 1. Buka **https://supabase.com/dashboard** → login → pilih project kamu (atau buat baru: **New project**, isi nama + password database, tunggu ±2 menit jadi).
-2. Klik **ikon gear ⚙ `Project Settings`** (sidebar kiri paling bawah) → tab **`API`**.
-3. Di bagian **Project URL** dan **anon/public** → salin dua nilai ini:
+2. Ambil dua nilai ini — **cara termudah**: klik tombol **`Connect`** di halaman project → langsung terlihat **Project URL** dan **Publishable key** (siap copy).
+   - *Cara alternatif:* sidebar → **`Settings` → `API Keys`** → tab **`Publishable and secret API keys`**.
 
    | Yang dicari | Variabel `.env` | Contoh tampilan |
    |---|---|---|
    | **Project URL** | `VITE_SUPABASE_URL` | `https://abcdefgh.supabase.co` |
-   | **anon public** (bukan service_role!) | `VITE_SUPABASE_ANON_KEY` | `eyJhbGciOiJIUzI1NiIs...` (panjang) |
+   | **Publishable key** | `VITE_SUPABASE_ANON_KEY` | `sb_publishable_D40iBx...` (pendek) |
 
-> ⚠️ Ambil yang **`anon` `public`**, **JANGAN** `service_role` — service_role itu kode rahasia super-user, jangan pernah ditaruh di aplikasi web.
+> 💡 **Soal nama "anon key":** Supabase sudah mengganti *anon key* lama (string panjang `eyJ...`) dengan **Publishable key** (`sb_publishable_...`) sejak 2025 — **fungsinya sama persis** dengan anon key lama. Project baru bahkan tidak lagi punya anon key lama, jadi kalau kamu tidak menemukan tulisan "anon public", itu normal. Yang kamu butuhkan ya **Publishable key** tadi, disimpan ke variabel `VITE_SUPABASE_ANON_KEY`.
+>
+> ⚠️ **JANGAN pakai `sb_secret_...` / `service_role`** — itu kunci super-user untuk server/backend, bukan untuk aplikasi web.
 
 ---
 
@@ -97,7 +99,7 @@ Buka `.env` dengan VS Code, lalu **tambahkan** 2 baris ini (isi dengan nilai dar
 
 ```env
 VITE_SUPABASE_URL=https://project-anda.supabase.co
-VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9......
+VITE_SUPABASE_ANON_KEY=sb_publishable_GantiDenganKeyPublishableKamu
 ```
 
 - Tanpa tanda kutip, tanpa spasi di akhir baris.
@@ -152,6 +154,7 @@ Supabase pulih? ── ya ──▶ file diupload → pesan terkirim ke semua or
 | Gejala / Error | Penyebab | Solusi |
 |---|---|---|
 | Console: *"Supabase Storage config is missing"* | `.env` belum diisi / salah nama / belum restart | Ulangi **Langkah 3** → restart `npm run dev` |
+| Gak ketemu "anon public" / key `eyJ...` | Supabase sudah ganti sistem key — project baru (Nov 2025+) tidak punya anon key lama | Pakai **Publishable key** (`sb_publishable_...`) dari tombol **Connect** atau **Settings → API Keys** — fungsinya sama persis, isi ke `VITE_SUPABASE_ANON_KEY` |
 | Error `Bucket not found` | SQL Langkah 2 belum dijalankan / gagal | Jalankan ulang SQL di **SQL Editor**, pastikan **Run** sukses |
 | Error `new row violates row-level security policy` / `unauthorized` saat upload | Policy (SQL langkah 2) belum ada atau gagal | Jalankan ulang SQL Langkah 2 (aman dijalankan berkali-kali) |
 | Upload error `Payload too large` / 413 | File > 10 MB | Kompres file dulu — batas kita 10 MB (Supabase sendiri 50 MB) |

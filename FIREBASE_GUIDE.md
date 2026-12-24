@@ -249,7 +249,7 @@ service cloud.firestore {
 ## Langkah 6 — Pilih Penyimpanan File (Gambar & Voice Chat)
 
 > ### ⭐ Opsi B (DISARANKAN — gratis tanpa kartu): [STORAGE_GUIDE.md](./STORAGE_GUIDE.md)
-> Pakai **Supabase Storage** khusus untuk file chat. Cuma butuh URL + anon key + 1 blok SQL (sudah disiapkan). Termasuk fitur **fallback simpan-di-HP** kalau Supabase pause.
+> Pakai **Supabase Storage** khusus untuk file chat. Cuma butuh URL + Publishable key (`sb_publishable_...`, pengganti anon key lama) + 1 blok SQL (sudah disiapkan). Termasuk fitur **fallback simpan-di-HP** kalau Supabase pause.
 > **Kalau ikut opsi ini, LEWATI seluruh Langkah 6 di bawah** → langsung ke Langkah 7.
 >
 > ### Opsi A: Firebase Storage (di bawah ini)
