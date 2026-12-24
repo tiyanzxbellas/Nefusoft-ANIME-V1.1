@@ -22,7 +22,7 @@ Firestore **bukan database SQL**. Semua interaksi lewat SDK berbasis dokumen (JS
 
 ### Lapisan Keamanan yang Aktif
 
-1. **Security Rules (server-side)**: Setiap baca/tulis dinilai oleh rules di server Firebase. Untuk live chat (lihat [FIREBASE_GUIDE.md §4](./FIREBASE_GUIDE.md)):
+1. **Security Rules (server-side)**: Setiap baca/tulis dinilai oleh rules di server Firebase. Untuk live chat (lihat [FIREBASE_GUIDE.md — Langkah 5B](./FIREBASE_GUIDE.md)):
    - *Read* publik boleh (tamu bisa membaca komentar).
    - *Create* hanya boleh untuk user login, dan `user_id` pada pesan **wajib sama** dengan `request.auth.uid` — manipulasi `user_id` lewat request manual akan ditolak server.
    - Pesan dibatasi maksimal **300 karakter**, bertipe string.
