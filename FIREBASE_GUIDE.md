@@ -16,6 +16,7 @@ Panduan ini ditulis **sedetail mungkin** untuk kamu yang baru pertama kali pakai
 | Langkah | Isi | Estimasi |
 |---|---|---|
 | 1 | Buat Project Firebase | 2 menit |
+| — | 🧭 Peta Menu Dashboard (biar gak salah klik) | 1 menit |
 | 2 | Daftarkan Aplikasi Web & Ambil 6 Kode Config | 2 menit |
 | 3 | Aktifkan Login Google + Daftarkan Domain | 3 menit |
 | 4 | Buat File `.env` dan Isi 6 Kode Config | 2 menit |
@@ -38,6 +39,29 @@ Panduan ini ditulis **sedetail mungkin** untuk kamu yang baru pertama kali pakai
 5. Tunggu beberapa detik sampai muncul **"Your new project is ready"** → klik **`Continue`**.
 
 > ✅ **Hasil:** kamu sekarang berada di Dashboard project Firebase (halaman *Project Overview*).
+
+---
+
+## 🧭 Kenalan Dulu: Peta Menu Dashboard Firebase (Penting!)
+
+Di dashboard Firebase ada **beberapa menu yang mirip namanya** dan sering bikin bingung. Semua menu ada di **sidebar kiri** (kalau sidebar-nya tersembunyi, klik ikon **☰** di pojok kiri atas dulu).
+
+**Grup menu `Build`** — inilah isinya dan mana yang dipakai panduan ini:
+
+| Tulisan menu di sidebar | Dipakai? | Fungsinya |
+|---|---|---|
+| **`Authentication`** | ✅ Ya — **Langkah 3** | Mengatur login Google |
+| **`Firestore Database`** | ✅ Ya — **Langkah 5** | **INILAH "database" yang dipakai.** Semua data (profil, favorit, history, chat) dan **rules database** ada di sini |
+| **`Storage`** | ✅ Ya — **Langkah 6** | **INILAH "storage" yang dipakai.** File gambar & pesan suara chat, dan **rules storage** ada di sini |
+| `Realtime Database` | ❌ **Jangan** | Produk database lama yang **tidak dipakai** proyek ini — jangan diisi rules di sana |
+| `SQL` / `Data Connect` | ❌ **Jangan** | Database SQL/Postgres yang **tidak dipakai** proyek ini — jangan diisi rules di sana |
+
+**Cara mengingatnya:**
+- Mencari **"database"** → ketik/cari **`Firestore Database`** (ada kata *Database* di belakangnya — bukan `Realtime Database`)
+- Mencari **"storage"** → klik **`Storage`**
+- Setiap halaman punya **deretan tab di BAGIAN ATAS halaman** — contoh di Firestore Database: `Data` `Indexes` **`Rules`** `Usage`. **Rules SELALU di tab `Rules`**, bukan di menu lain.
+
+> ⚠️ **Jangan tempel rules ke:** `Realtime Database`, `SQL`, `Data Connect`, atau tab `Indexes`. Yang benar hanya: **Firestore Database → tab `Rules`** dan **Storage → tab `Rules`**.
 
 ---
 
@@ -151,16 +175,19 @@ Sekarang 6 kode dari Langkah 2 dipasang ke project.
 
 ### A. Buat database
 
-1. Di sidebar kiri, grup **`Build`** → klik **`Firestore Database`** → klik tombol **`Create database`**.
-2. Pilih **`Start in production mode`** (mode aman — akses ditolak sampai kita pasang rules sendiri) → klik **`Next`**.
-3. **Location**: pilih **`asia-southeast1 (Singapore)`** (paling dekat dengan Indonesia) → klik **`Enable`**.
-4. Tunggu beberapa detik sampai database siap.
+1. Di sidebar kiri, grup **`Build`** → klik menu **`Firestore Database`** (lihat Peta Menu di atas — **bukan** `Realtime Database`, **bukan** `SQL`).
+2. Halaman *Firestore Database* terbuka → klik tombol besar **`Create database`**.
+3. Pilih **`Start in production mode`** (mode aman — akses ditolak sampai kita pasang rules sendiri) → klik **`Next`**.
+4. **Location**: pilih **`asia-southeast1 (Singapore)`** (paling dekat dengan Indonesia) → klik **`Enable`**.
+5. Tunggu beberapa detik sampai database siap.
 
-> ✅ **Hasil:** tab **`Data`** terbuka dan menampilkan collection kosong. **Tidak perlu membuat tabel/collection apa pun** — Firestore otomatis membuat collection saat pertama kali ada data yang ditulis.
+> ✅ **Hasil:** kamu berada di halaman **Firestore Database** dengan **deretan tab di bagian atas halaman**: **`Data`** (terbuka otomatis, berisi collection kosong) · `Indexes` · **`Rules`** · `Usage`. **Tab `Rules` itulah yang akan dipakai di Langkah B.** Tidak perlu membuat tabel/collection apa pun — Firestore otomatis membuat collection saat pertama kali ada data yang ditulis.
 
 ### B. Pasang Security Rules (keamanan data)
 
-1. Klik tab **`Rules`** (di sebelah tab *Data*).
+> Lokasi lengkapnya: **sidebar `Build` → `Firestore Database` → tab `Rules` (deretan tab di ATAS halaman)**. Pastikan kamu masih di halaman Firestore Database tadi.
+
+1. Klik tab **`Rules`** di deretan tab paling atas (sebelah tab `Data`).
 2. Klik tombol **`Edit rules`** (atau langsung klik di dalam kotak kode) → **hapus semua isi bawaan**.
 
    > 💡 **Tips copy-paste anti error:** copy dari file **`firestore.rules`** di root repository ini (buka di GitHub → klik tombol *Raw* → copy dari sana), karena file `.rules` murni tanpa karakter aneh. Copy dari chat/markdown kadang membawa karakter tak terlihat yang bikin error `Line 1: Parse error`.
@@ -223,14 +250,19 @@ service cloud.firestore {
 
 ### A. Buat Storage
 
-1. Di sidebar kiri, grup **`Build`** → klik **`Storage`** → klik tombol **`Get started`**.
-2. Pilih **`Production mode`** → klik **`Next`**.
-3. Jika ditanya **location**, pilih **`asia-southeast1 (Singapore)`** (sama dengan Firestore) → klik **`Done`** / **`Save`**.
-4. ⚠️ **Jika muncul popup menawarkan upgrade ke paket `Blaze`**: plan **Spark (gratis) sudah cukup** untuk Storage. Jika form-nya hanya menawarkan (ada tombol batal/kembali), tetap di Spark. Jika benar-benar **dipaksa** memilih Blaze untuk membuat bucket, pilih saja — Blaze tetap punya **kuota gratis**, jadi selama pemakaian kamu di dalam kuota, biayanya **$0**.
+1. Di sidebar kiri, grup **`Build`** → klik menu **`Storage`** (ini juga beda dari `Firestore Database` — Storage khusus untuk **file**).
+2. Halaman *Storage* terbuka → klik tombol **`Get started`**.
+3. Pilih **`Production mode`** → klik **`Next`**.
+4. Jika ditanya **location**, pilih **`asia-southeast1 (Singapore)`** (sama dengan Firestore) → klik **`Done`** / **`Save`**.
+5. ⚠️ **Jika muncul popup menawarkan upgrade ke paket `Blaze`**: plan **Spark (gratis) sudah cukup** untuk Storage. Jika form-nya hanya menawarkan (ada tombol batal/kembali), tetap di Spark. Jika benar-benar **dipaksa** memilih Blaze untuk membuat bucket, pilih saja — Blaze tetap punya **kuota gratis**, jadi selama pemakaian kamu di dalam kuota, biayanya **$0**.
+
+> ✅ **Hasil:** halaman **Storage** dengan **deretan tab di bagian atas**: **`Files`** (berisi folder kosong) · **`Rules`** · `Usage`. **Tab `Rules` itulah yang dipakai di Langkah B.**
 
 ### B. Pasang Security Rules Storage
 
-1. Setelah bucket jadi, klik tab **`Rules`** → **`Edit rules`** → hapus isi bawaan.
+> Lokasi lengkapnya: **sidebar `Build` → `Storage` → tab `Rules` (deretan tab di ATAS halaman)**.
+
+1. Setelah bucket jadi, klik tab **`Rules`** (di antara tab `Files` dan `Usage`) → **`Edit rules`** → hapus isi bawaan.
 
    > 💡 Sama seperti Firestore: copy dari file **`storage.rules`** di root repository (GitHub → *Raw*) supaya bebas karakter tak terlihat.
 
@@ -323,6 +355,9 @@ Buka **F12 → tab Console** untuk melihat pesan error, lalu cocokkan:
 | Login tidak masuk-masuk, error `auth/api-key-not-valid` | Salah salin `apiKey` / ada spuri di `.env` | Cek ulang nilai `VITE_FIREBASE_API_KEY` di Langkah 2 & 4 |
 | Chat/Favorit/History error `permission-denied` | Rules Firestore belum dipasang / salah tempel | Ulangi **Langkah 5B**, pastikan klik **Publish** |
 | **`Error saving rules - Line 1: Parse error`** | (1) Salah tab — tempelnya di tab **Indexes**, bukan **Rules**; atau (2) copy-paste membawa karakter tak terlihat / smart quote `'…'` di baris 1 | Pastikan di tab **Rules**. Lalu: hapus **semua** isi editor → buka file **`firestore.rules`** dari GitHub (tombol *Raw*) → copy dari sana → tempel. Cara cepat uji: ketik manual baris pertama `rules_version = '2';` — kalau tersimpan, berarti masalahnya karakter copy-paste |
+| **Gak ketemu menu "Database" di sidebar** | Di Firebase namanya bukan "Database" mentah — ada beberapa kandidat mirip | Cari tulisan **`Firestore Database`** (grup menu `Build`). **Bukan** `Realtime Database`, **bukan** `SQL`/`Data Connect` — lihat bagian *Peta Menu* di atas |
+| **Gak ketemu tab `Rules`** | Kamu membuka halaman/menu yang salah (mis. Realtime Database, Data Connect, atau tab `Indexes`) | Kembali ke **`Build` → `Firestore Database`** (atau `Storage`) → lihat **deretan tab di ATAS halaman** → klik **`Rules`** |
+| **Bingung: rules-nya ditaruh di SQL / Realtime Database / yang mana?** | Console punya beberapa produk database | Hanya **2 tempat** yang dipakai: **Firestore Database → tab `Rules`** dan **Storage → tab `Rules`**. Produk lain (SQL, Data Connect, Realtime Database) **tidak dipakai** proyek ini |
 | Kirim gambar/voice error `storage/unauthorized` | Rules Storage belum dipasang | Ulangi **Langkah 6B**, pastikan klik **Publish** |
 | Data tidak muncul di device lain | Belum login di device itu, atau beda akun Google | Login dengan akun yang sama; cek juga koneksi internet |
 | Setelah ganti `.env`, masih pakai nilai lama | Server dev belum restart | `Ctrl+C` lalu `npm run dev` lagi |
