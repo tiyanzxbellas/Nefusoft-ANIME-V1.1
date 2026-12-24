@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { supabase } from '../utils/supabaseClient';
+import { auth, db } from '../utils/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
+import { collection, addDoc, query, where, onSnapshot } from 'firebase/firestore';
+import { getProfile, fetchProfilesByUserIds } from '../utils/profileManager';
 import { uploadChatAttachment } from '../utils/chatUpload';
 
 // Custom Elegant Audio Player Component
@@ -137,25 +140,20 @@ const LiveChat = ({ animeId, episodeId = null }) => {
   const recordingIntervalRef = useRef(null);
 
   useEffect(() => {
-    // Get current session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-    });
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
+    // Get current session & listen for auth changes (Firebase)
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
     });
 
     return () => {
-      subscription.unsubscribe();
+      unsubscribe();
       if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
     };
   }, []);
 
   useEffect(() => {
     if (user) {
-      supabase.from('profiles').select('*').eq('id', user.id).maybeSingle().then(({ data }) => {
+      getProfile(user.uid, { full_name: user.displayName, avatar_url: user.photoURL }).then((data) => {
         if (data) setProfile(data);
       });
     } else {
@@ -165,82 +163,47 @@ const LiveChat = ({ animeId, episodeId = null }) => {
 
   useEffect(() => {
     if (!animeId) return;
+    setIsLoading(true);
+    let cancelled = false;
 
-    const fetchMessages = async () => {
-      setIsLoading(true);
-      try {
-        let query = supabase
-          .from('live_chat')
-          .select('*, profiles(username, avatar_url, level)')
-          .eq('anime_id', animeId);
+    // Firestore: saring anime_id + episode_id (null = komentar global).
+    // Pengurutan dilakukan di client sehingga tidak perlu composite index.
+    const q = query(
+      collection(db, 'live_chat'),
+      where('anime_id', '==', animeId),
+      where('episode_id', '==', episodeId ?? null)
+    );
 
-        // Separate global comments from individual episodes
-        if (episodeId) {
-          query = query.eq('episode_id', episodeId);
-        } else {
-          query = query.is('episode_id', null);
-        }
+    const unsubscribe = onSnapshot(
+      q,
+      async (snap) => {
+        try {
+          let list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          list.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
 
-        const { data, error } = await query.order('created_at', { ascending: true });
-
-        if (error) throw error;
-        setMessages(data || []);
-      } catch (err) {
-        console.error('Error fetching chat messages:', err);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    fetchMessages();
-
-    // Subscribe to realtime updates
-    const channel = supabase
-      .channel(`live_chat:${animeId}:${episodeId || 'global'}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'live_chat',
-          filter: `anime_id=eq.${animeId}`,
-        },
-        async (payload) => {
-          const newMsg = payload.new;
-
-          // Verify episode separation in client filter
-          if (episodeId) {
-            if (newMsg.episode_id !== episodeId) return;
-          } else {
-            if (newMsg.episode_id) return;
-          }
-
-          try {
-            const { data: prof } = await supabase
-              .from('profiles')
-              .select('username, avatar_url, level')
-              .eq('id', newMsg.user_id)
-              .maybeSingle();
-
-            if (prof) {
-              newMsg.profiles = prof;
-            }
-          } catch (e) {
-            console.error('Error fetching profile for realtime message:', e);
-          }
-
-          setMessages((prev) => {
-            if (prev.some((msg) => msg.id === newMsg.id)) {
-              return prev;
-            }
-            return [...prev, newMsg];
+          // Sertakan profil pengirim (batch + cache, pengganti join `profiles(...)` Supabase)
+          const profilesMap = await fetchProfilesByUserIds(list.map((m) => m.user_id));
+          list = list.map((m) => {
+            const prof = profilesMap.get(m.user_id);
+            return prof ? { ...m, profiles: prof } : m;
           });
+
+          if (!cancelled) setMessages(list);
+        } catch (err) {
+          console.error('Error processing chat messages:', err);
+        } finally {
+          if (!cancelled) setIsLoading(false);
         }
-      )
-      .subscribe();
+      },
+      (err) => {
+        console.error('Error listening to chat messages:', err);
+        if (!cancelled) setIsLoading(false);
+      }
+    );
 
     return () => {
-      supabase.removeChannel(channel);
+      cancelled = true;
+      unsubscribe();
     };
   }, [animeId, episodeId]);
 
@@ -342,20 +305,21 @@ const LiveChat = ({ animeId, episodeId = null }) => {
 
   const sendChatMessage = async ({ text = '', imageUrl = null, audioUrl = null }) => {
     const chatData = {
-      user_id: user.id,
+      user_id: user.uid,
       anime_id: animeId,
       episode_id: episodeId,
       parent_id: replyingTo ? replyingTo.id : null,
-      user_name: profile?.username || user.user_metadata?.full_name || user.email?.split('@')[0] || 'User',
-      user_avatar: profile?.avatar_url || user.user_metadata?.avatar_url || '',
+      user_name: profile?.username || user.displayName || user.email?.split('@')[0] || 'User',
+      user_avatar: profile?.avatar_url || user.photoURL || '',
+      user_level: profile?.level || 1,
       message: text.trim(),
       image_url: imageUrl,
       audio_url: audioUrl,
+      created_at: new Date().toISOString(),
     };
 
     try {
-      const { error } = await supabase.from('live_chat').insert([chatData]);
-      if (error) throw error;
+      await addDoc(collection(db, 'live_chat'), chatData);
       setNewMessage('');
       handleRemoveFile();
       setReplyingTo(null);
@@ -412,7 +376,7 @@ const LiveChat = ({ animeId, episodeId = null }) => {
   const renderCommentCard = (msg, isReply = false) => {
     const avatarSrc = msg.profiles?.avatar_url || msg.user_avatar;
     const displayName = msg.profiles?.username || msg.user_name;
-    const userLevel = msg.profiles?.level || 1;
+    const userLevel = msg.profiles?.level || msg.user_level || 1;
 
     return (
       <div key={msg.id} className={`flex gap-2.5 items-start text-xs ${isReply ? 'pl-8 border-l border-white/5 mt-2.5' : ''}`}>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { supabase } from '../utils/supabaseClient';
+import { auth, signInWithGoogle } from '../utils/firebase';
+import { onAuthStateChanged, signOut, updateProfile as updateAuthProfile } from 'firebase/auth';
 import { isFavorite, saveFavorite, removeFavorite } from '../utils/favoritesManager';
 import { getHistory } from '../utils/historyManager';
 import { getProfile, updateProfile, syncProfileLevel, calculateLevel, setupProfileRealtime } from '../utils/profileManager';
@@ -158,14 +159,17 @@ const Navbar = () => {
       const count = history.length;
       setLocalHistoryCount(count);
 
-      const userProf = await getProfile(currentUser.id, currentUser.user_metadata);
+      const userProf = await getProfile(currentUser.uid, {
+        full_name: currentUser.displayName,
+        avatar_url: currentUser.photoURL,
+      });
       if (userProf) {
         setProfile(userProf);
         setEditUsername(userProf.username || '');
         setEditAvatarUrl(userProf.avatar_url || '');
 
         // Sync the level
-        const syncedProf = await syncProfileLevel(currentUser.id, count);
+        const syncedProf = await syncProfileLevel(currentUser.uid, count);
         if (syncedProf) {
           setProfile(syncedProf);
         }
@@ -184,18 +188,16 @@ const Navbar = () => {
     }
     setIsSavingProfile(true);
     try {
-      const updated = await updateProfile(user.id, {
+      const updated = await updateProfile(user.uid, {
         username: editUsername.trim(),
         avatar_url: editAvatarUrl.trim(),
       });
       if (updated) {
         setProfile(updated);
         // Sync custom state metadata on authentication context
-        await supabase.auth.updateUser({
-          data: {
-            full_name: editUsername.trim(),
-            avatar_url: editAvatarUrl.trim(),
-          }
+        await updateAuthProfile(auth.currentUser, {
+          displayName: editUsername.trim(),
+          photoURL: editAvatarUrl.trim(),
         });
         alert('Profil berhasil diperbarui!');
         setShowProfileModal(false);
@@ -216,10 +218,9 @@ const Navbar = () => {
         `Gagal Login dengan Google!\n\n` +
         `Penyebab: ${errorDesc || error}\n\n` +
         `Saran Solusi:\n` +
-        `1. Pastikan fitur "Google" Provider sudah aktif (Enabled) di dashboard Supabase Anda (Authentication -> Providers -> Google).\n` +
-        `2. Pastikan Client ID dan Client Secret yang dipasang di Supabase sudah benar.\n` +
-        `3. Pastikan "Authorized redirect URIs" di Google Cloud Console diatur ke callback URL Supabase Anda (misal: https://<project-id>.supabase.co/auth/v1/callback) dan BUKAN domain web Anda.\n` +
-        `4. Pastikan domain web Anda (${window.location.origin}) sudah didaftarkan di dashboard Supabase -> Authentication -> URL Configuration -> Redirect URLs.`
+        `1. Pastikan metode "Google" sudah aktif di Firebase Console -> Authentication -> Sign-in method.\n` +
+        `2. Pastikan Client ID dan Client Secret dari Google Cloud Console sudah benar di Firebase Console -> Authentication -> Sign-in method -> Google.\n` +
+        `3. Pastikan domain web Anda (${window.location.origin}) terdaftar di Firebase Console -> Authentication -> Settings -> Authorized domains.`
       );
       const newUrl = window.location.pathname + window.location.hash;
       window.history.replaceState({}, document.title, newUrl);
@@ -227,25 +228,20 @@ const Navbar = () => {
   }, []);
 
   useEffect(() => {
-    // Get current session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-    });
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
+    // Get current session & listen for auth changes (Firebase)
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
     });
 
     return () => {
-      subscription.unsubscribe();
+      unsubscribe();
     };
   }, []);
 
   useEffect(() => {
     if (user) {
       loadUserProfile(user);
-      setupProfileRealtime(user.id, (updatedProfile) => {
+      setupProfileRealtime(user.uid, (updatedProfile) => {
         setProfile(updatedProfile);
       });
     } else {
@@ -329,13 +325,8 @@ const Navbar = () => {
 
   const handleGoogleLogin = async () => {
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: window.location.origin + '/home',
-        },
-      });
-      if (error) throw error;
+      await signInWithGoogle();
+      setShowLoginPopup(false);
     } catch (e) {
       console.error('Google Auth Error:', e.message);
       alert('Gagal login dengan Google: ' + e.message);
@@ -344,8 +335,7 @@ const Navbar = () => {
 
   const handleLogout = async () => {
     try {
-      const { error } = await supabase.auth.signOut();
-      if (error) throw error;
+      await signOut(auth);
       setUser(null);
       setShowLoginPopup(false);
       setShowProfileDropdown(false);
@@ -412,9 +402,9 @@ const Navbar = () => {
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
                     />
-                  ) : user.user_metadata?.avatar_url ? (
+                  ) : user.photoURL ? (
                     <img
-                      src={user.user_metadata.avatar_url}
+                      src={user.photoURL}
                       alt="Profile"
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
@@ -430,7 +420,7 @@ const Navbar = () => {
                     <div className="border-b border-white/5 pb-2 mb-1">
                       <div className="flex items-center gap-1.5 mb-0.5">
                         <p className="text-white font-black text-xs truncate max-w-[110px]">
-                          {profile?.username || user.user_metadata?.full_name || 'User Nefu'}
+                          {profile?.username || user.displayName || 'User Nefu'}
                         </p>
                         <span className="bg-[#F6CF80] text-black text-[9px] font-black px-1.5 py-0.2 rounded-full shrink-0">
                           Lv.{profile?.level || 1}

@@ -1,3 +1,5 @@
+> ⚠️ **DEPRECATED** — Project ini sudah **migrasi penuh ke Firebase** (Storage rules, bukan SQL bucket Supabase). Dokumen di bawah hanya arsip. Panduan terbaru: **[FIREBASE_GUIDE.md](./FIREBASE_GUIDE.md)**.
+
 # Panduan SQL Storage Injector & Real-time Synchronization (Supabase)
 
 Dokumen ini berisi script SQL lengkap untuk digunakan di **SQL Editor / SQL Injector** Supabase. Dengan mengeksekusi script ini, hasil **History (Riwayat Nonton)**, **Level Akun**, dan **Daftar Favorit** akan tersimpan di Supabase secara **real-time** dan dapat diakses dari perangkat / HP manapun setelah pengguna login dengan akun Google.

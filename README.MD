@@ -40,6 +40,7 @@ Proyek ini dibangun menggunakan *tech-stack* modern:
 * **Routing**:[React Router DOM v7](https://reactrouter.com/)
 * **Styling**: [Tailwind CSS v4](https://tailwindcss.com/)
 * **Build Tool**: [Vite v8](https://vitejs.dev/)
+* **Backend**: [Firebase](https://firebase.google.com) (Auth Google, Firestore, Realtime & Storage) — lihat [FIREBASE_GUIDE.md](./FIREBASE_GUIDE.md)
 * **Deployment Setup**: Siap *deploy* di Vercel dengan konfigurasi `vercel.json` kustom untuk manipulasi *Proxy API* dan *CORS*.
 
 ## 🚀 Cara Instalasi & Menjalankan di Lokal
@@ -63,10 +64,18 @@ Ikuti langkah-langkah berikut untuk menjalankan NefuSoft di perangkat Anda:
    ```bash
    cp .env.example .env
    ```
-   Lalu isi file `.env` dengan *endpoint API*:
+   Lalu isi file `.env` dengan *endpoint API* dan kredensial Firebase:
    ```env
    VITE_API_BASE=https://apisoft.tiyan.my.id/v1
+
+   VITE_FIREBASE_API_KEY=...
+   VITE_FIREBASE_AUTH_DOMAIN=...
+   VITE_FIREBASE_PROJECT_ID=...
+   VITE_FIREBASE_STORAGE_BUCKET=...
+   VITE_FIREBASE_MESSAGING_SENDER_ID=...
+   VITE_FIREBASE_APP_ID=...
    ```
+   Cara mendapatkan kredensial Firebase (Login Google, History, Favorit, Live Chat) ikuti panduan: **[FIREBASE_GUIDE.md](./FIREBASE_GUIDE.md)**.
 
 4. **Jalankan Development Server**
    ```bash

@@ -1,3 +1,5 @@
+> ⚠️ **DEPRECATED** — Project ini sudah **migrasi penuh ke Firebase** dan tidak lagi menggunakan Supabase. Dokumen di bawah hanya disimpan sebagai arsip referensi. Panduan terbaru: **[FIREBASE_GUIDE.md](./FIREBASE_GUIDE.md)**.
+
 # Panduan Integrasi Supabase, Google Login & Real-time Storage (History, Level, Favorit)
 
 Dokumen ini menjelaskan langkah-langkah lengkap untuk mengintegrasikan backend **Supabase**, autentikasi **Google OAuth (Login)**, serta sinkronisasi **History (Riwayat Nonton)**, **Level Akun**, dan **Daftar Favorit** secara real-time di aplikasi streaming NefuSoft Anime. (Untuk dokumen SQL Injector Storage yang lengkap, lihat juga file `storage.md`).
