@@ -1,4 +1,12 @@
-import { supabase } from './supabaseClient';
+import { db } from './firebase';
+import {
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  onSnapshot,
+} from 'firebase/firestore';
+import { collection, getDocs, query, where, documentId } from 'firebase/firestore';
 
 /**
  * Calculates user level based on unique/episodes watched count.
@@ -35,6 +43,74 @@ export function calculateLevel(watchedCount) {
   };
 }
 
+/** Reference ke dokumen profil seorang user. */
+function profileDocRef(userId) {
+  return doc(db, 'profiles', userId);
+}
+
+/**
+ * Cache profil internal (id -> data + timestamp) agar live chat tidak
+ * membaca ulang profil yang sama berulang kali di setiap pesan masuk.
+ */
+const PROFILE_CACHE_TTL_MS = 60_000;
+const profileCache = new Map(); // userId -> { data, expiresAt }
+
+function cacheProfile(userId, data) {
+  if (!userId || !data) return;
+  profileCache.set(userId, { data, expiresAt: Date.now() + PROFILE_CACHE_TTL_MS });
+}
+
+function getCachedProfile(userId) {
+  const entry = profileCache.get(userId);
+  if (entry && entry.expiresAt > Date.now()) return entry.data;
+  return null;
+}
+
+/**
+ * Ambil banyak profil sekaligus (batch `in`, maksimal 30 id per query).
+ * Hasil di-cache sementara agar realtime chat hemat baca.
+ * @returns {Promise<Map<string, object>>} Map userId -> profile
+ */
+export async function fetchProfilesByUserIds(userIds) {
+  const ids = [...new Set(userIds)].filter(Boolean);
+  const result = new Map();
+  if (ids.length === 0) return result;
+
+  const missing = [];
+  ids.forEach((id) => {
+    const cached = getCachedProfile(id);
+    if (cached) result.set(id, cached);
+    else missing.push(id);
+  });
+
+  // Firestore membatasi 30 nilai untuk operator `in`.
+  for (let i = 0; i < missing.length; i += 30) {
+    const chunk = missing.slice(i, i + 30);
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'profiles'), where(documentId(), 'in', chunk))
+      );
+      const found = new Set();
+      snap.docs.forEach((d) => {
+        const data = { id: d.id, ...d.data() };
+        cacheProfile(d.id, data);
+        result.set(d.id, data);
+        found.add(d.id);
+      });
+      // Profil yang tidak ada jangan diambil ulang terus-menerus.
+      chunk.forEach((id) => {
+        if (!found.has(id)) {
+          profileCache.set(id, { data: null, expiresAt: Date.now() + PROFILE_CACHE_TTL_MS });
+        }
+      });
+    } catch (err) {
+      console.warn('Failed to fetch profiles batch:', err);
+    }
+  }
+
+  return result;
+}
+
 /**
  * Fetches the user profile from database. If it does not exist,
  * creates and registers a default one using user auth details.
@@ -43,19 +119,15 @@ export async function getProfile(userId, userMetadata = {}) {
   if (!userId) return null;
 
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .maybeSingle();
+    const snap = await getDoc(profileDocRef(userId));
 
-    if (error) throw error;
-
-    if (data) {
+    if (snap.exists()) {
+      const data = { id: snap.id, ...snap.data() };
+      cacheProfile(userId, data);
       return data;
     }
 
-    // Profile doesn't exist, let's create a default profile row
+    // Profile doesn't exist, let's create a default profile doc
     const defaultUsername = userMetadata.full_name || userMetadata.name || 'User Nefu';
     const defaultAvatarUrl = userMetadata.avatar_url || userMetadata.picture || '';
 
@@ -65,19 +137,15 @@ export async function getProfile(userId, userMetadata = {}) {
       avatar_url: defaultAvatarUrl,
       level: 1,
       watched_count: 0,
+      updated_at: new Date().toISOString(),
     };
 
-    const { data: inserted, error: insertError } = await supabase
-      .from('profiles')
-      .upsert([newProfile], { onConflict: 'id' })
-      .select()
-      .single();
-
-    if (insertError) throw insertError;
-    return inserted;
+    await setDoc(profileDocRef(userId), newProfile);
+    cacheProfile(userId, newProfile);
+    return newProfile;
   } catch (err) {
     console.error('Failed to get/create profile:', err);
-    // Return a dummy profile if database profiles table or RLS is not ready yet
+    // Return a dummy profile if database rules or network are not ready yet
     return {
       id: userId,
       username: userMetadata.full_name || 'User Nefu',
@@ -89,24 +157,24 @@ export async function getProfile(userId, userMetadata = {}) {
 }
 
 /**
- * Updates profile fields (username and/or avatar_url) in Supabase.
+ * Updates profile fields (username and/or avatar_url) in Firebase.
  */
 export async function updateProfile(userId, { username, avatar_url }) {
   if (!userId) return null;
 
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .update({
-        username,
-        avatar_url,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', userId)
-      .select()
-      .single();
+    const ref = profileDocRef(userId);
+    const patch = {
+      username,
+      avatar_url,
+      updated_at: new Date().toISOString(),
+    };
+    await updateDoc(ref, patch);
 
-    if (error) throw error;
+    const snap = await getDoc(ref);
+    const data = snap.exists() ? { id: snap.id, ...snap.data() } : { id: userId, ...patch };
+    cacheProfile(userId, data);
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('nefusoft-profile-updated', { detail: data }));
     }
@@ -118,7 +186,7 @@ export async function updateProfile(userId, { username, avatar_url }) {
 }
 
 /**
- * Synchronizes user level in Supabase with watch history episode count.
+ * Synchronizes user level in Firebase with watch history episode count.
  */
 export async function syncProfileLevel(userId, localHistoryCount) {
   if (!userId) return null;
@@ -126,18 +194,18 @@ export async function syncProfileLevel(userId, localHistoryCount) {
   try {
     const { level } = calculateLevel(localHistoryCount);
 
-    const { data, error } = await supabase
-      .from('profiles')
-      .update({
-        level,
-        watched_count: localHistoryCount,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', userId)
-      .select()
-      .single();
+    const ref = profileDocRef(userId);
+    const patch = {
+      level,
+      watched_count: localHistoryCount,
+      updated_at: new Date().toISOString(),
+    };
+    await updateDoc(ref, patch);
 
-    if (error) throw error;
+    const snap = await getDoc(ref);
+    const data = snap.exists() ? { id: snap.id, ...snap.data() } : { id: userId, ...patch };
+    cacheProfile(userId, data);
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('nefusoft-profile-updated', { detail: data }));
     }
@@ -149,41 +217,31 @@ export async function syncProfileLevel(userId, localHistoryCount) {
 }
 
 /**
- * Real-time subscription for profiles table.
+ * Real-time subscription for profile document in Firestore.
  */
-let profilesChannel = null;
+let profileUnsubscribe = null;
 
 export function setupProfileRealtime(userId, onUpdateCallback) {
-  if (!userId) {
-    if (profilesChannel) {
-      supabase.removeChannel(profilesChannel);
-      profilesChannel = null;
-    }
-    return;
+  if (profileUnsubscribe) {
+    profileUnsubscribe();
+    profileUnsubscribe = null;
   }
 
-  if (profilesChannel) {
-    supabase.removeChannel(profilesChannel);
-  }
+  if (!userId) return;
 
-  profilesChannel = supabase
-    .channel(`public:profiles:id_${userId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'profiles',
-        filter: `id=eq.${userId}`,
-      },
-      (payload) => {
-        if (payload.new) {
-          if (onUpdateCallback) onUpdateCallback(payload.new);
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('nefusoft-profile-updated', { detail: payload.new }));
-          }
-        }
+  profileUnsubscribe = onSnapshot(
+    profileDocRef(userId),
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = { id: snap.id, ...snap.data() };
+      cacheProfile(userId, data);
+      if (onUpdateCallback) onUpdateCallback(data);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nefusoft-profile-updated', { detail: data }));
       }
-    )
-    .subscribe();
+    },
+    (err) => {
+      console.warn('Profile realtime warning:', err);
+    }
+  );
 }

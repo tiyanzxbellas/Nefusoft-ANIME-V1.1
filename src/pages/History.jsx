@@ -4,7 +4,8 @@ import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import ConfirmModal from '../components/ConfirmModal';
 import { getHistory, deleteHistoryItem, clearAllHistory } from '../utils/historyManager';
-import { supabase } from '../utils/supabaseClient';
+import { auth } from '../utils/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 import { mediaUrl } from '../utils/media';
 
 const HistoryCard = ({ ep, group, isLatest, navigate, handleDeleteEpisode, formatTime, getProxyUrl }) => {
@@ -103,19 +104,14 @@ const History = () => {
   useEffect(() => {
     window.scrollTo(0, 0);
 
-    // Check if user is logged in
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setIsLoggedIn(!!session?.user);
-      loadHistory();
-    });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setIsLoggedIn(!!session?.user);
+    // Check if user is logged in & listen for auth changes (Firebase)
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setIsLoggedIn(!!firebaseUser);
       loadHistory();
     });
 
     return () => {
-      subscription.unsubscribe();
+      unsubscribe();
     };
   }, []);
 

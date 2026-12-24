@@ -41,8 +41,8 @@ export default defineConfig({
             if (id.includes('react') || id.includes('scheduler')) {
               return 'vendor-react';
             }
-            if (id.includes('@supabase') || id.includes('supabase')) {
-              return 'vendor-supabase';
+            if (id.includes('firebase')) {
+              return 'vendor-firebase';
             }
             return 'vendor';
           }

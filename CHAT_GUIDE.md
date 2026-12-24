@@ -1,3 +1,5 @@
+> ⚠️ **DEPRECATED (bagian Supabase/SQL)** — Fitur chat kini berjalan di **Firebase Firestore + Storage**, jadi skema SQL dan setup bucket Supabase di bawah tidak berlaku lagi. Bagian desain fitur (thread, isolasi per episode, upload gambar/voice) masih relevan. Setup terbaru: **[FIREBASE_GUIDE.md](./FIREBASE_GUIDE.md)**.
+
 # Panduan Fitur Chat Premium, Upload Gambar & Pesan Suara (Supabase & SQL Injection Protection Guide)
 
 Dokumen ini menjelaskan rancangan arsitektur, skema database PostgreSQL, konfigurasi Supabase Storage, serta sistem keamanan dan proteksi terhadap serangan **SQL Injection** pada fitur balasan chat (thread), isolasi komentar per episode, pengunggahan gambar, dan pengiriman pesan suara (voice message) di NefuSoft Anime.

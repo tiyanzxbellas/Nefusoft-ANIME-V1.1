@@ -1,4 +1,5 @@
-import { supabase } from './supabaseClient';
+import { storage } from './firebase';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 
 /**
  * Generates a unique file name.
@@ -12,7 +13,7 @@ function generateUniqueFileName(ext) {
 }
 
 /**
- * Uploads a blob/file to the public 'chat_attachments' Supabase bucket.
+ * Uploads a blob/file to Firebase Storage (folder 'images' / 'voice').
  * @param {File|Blob} fileOrBlob - The file/blob to upload
  * @param {'image'|'audio'} type - The attachment type
  * @returns {Promise<string>} - The public URL of the uploaded attachment
@@ -20,7 +21,6 @@ function generateUniqueFileName(ext) {
 export async function uploadChatAttachment(fileOrBlob, type) {
   if (!fileOrBlob) throw new Error('File tidak valid.');
 
-  const bucketName = 'chat_attachments';
   const folder = type === 'image' ? 'images' : 'voice';
 
   // Extract extension or use fallback
@@ -38,24 +38,18 @@ export async function uploadChatAttachment(fileOrBlob, type) {
   }
 
   const fileName = `${folder}/${generateUniqueFileName(ext)}`;
+  const fileRef = ref(storage, fileName);
 
-  // Upload the file to Supabase storage
-  const { data, error } = await supabase.storage
-    .from(bucketName)
-    .upload(fileName, fileOrBlob, {
-      cacheControl: '3600',
-      upsert: false,
-    });
+  try {
+    // Upload the file to Firebase Storage
+    const metadata = {};
+    if (fileOrBlob.type) metadata.contentType = fileOrBlob.type;
+    await uploadBytes(fileRef, fileOrBlob, metadata);
 
-  if (error) {
-    console.error('Failed to upload file to Supabase storage:', error);
+    // Retrieve download URL (URL ini mengandung token akses dan bisa dibagikan publik)
+    return await getDownloadURL(fileRef);
+  } catch (error) {
+    console.error('Failed to upload file to Firebase Storage:', error);
     throw new Error(`Upload gagal: ${error.message}`);
   }
-
-  // Retrieve public URL
-  const { data: { publicUrl } } = supabase.storage
-    .from(bucketName)
-    .getPublicUrl(fileName);
-
-  return publicUrl;
 }

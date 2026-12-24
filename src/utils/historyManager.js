@@ -1,4 +1,16 @@
-import { supabase } from './supabaseClient';
+import { auth, db } from './firebase';
+import {
+  collection,
+  doc,
+  getDocs,
+  setDoc,
+  deleteDoc,
+  query,
+  where,
+  orderBy,
+  onSnapshot,
+} from 'firebase/firestore';
+import { onAuthStateChanged } from 'firebase/auth';
 
 const LOCAL_HISTORY_KEY = 'nefusoft_watch_history';
 const LOCAL_HISTORY_SNAPSHOT_KEY = 'nefusoft_watch_history_cloud_snapshot';
@@ -43,6 +55,32 @@ function writePendingHistoryKeys(pending) {
   localStorage.setItem(LOCAL_HISTORY_PENDING_KEY, JSON.stringify(Array.from(pending)));
 }
 
+/** Reference ke subcollection riwayat milik seorang user. */
+function historyCollection(userId) {
+  return collection(db, 'users', userId, 'watch_history');
+}
+
+/** Doc id = `${anime_id}__${episode_index}` (satu baris per user+anime+episode). */
+function historyDocRef(userId, item) {
+  return doc(historyCollection(userId), historyItemKey(item));
+}
+
+/** Bangun dokumen Firestore untuk satu riwayat tontonan. */
+function historyDocData(userId, item) {
+  return {
+    user_id: userId,
+    anime_id: item.anime_id,
+    anime_slug: item.anime_slug,
+    anime_title: item.anime_title,
+    anime_image: item.anime_image,
+    episode_index: String(item.episode_index),
+    episode_id: item.episode_id,
+    current_time: item.current_time,
+    duration: item.duration,
+    updated_at: item.updated_at,
+  };
+}
+
 /**
  * Get watch history from local storage.
  */
@@ -58,7 +96,7 @@ export async function getHistory() {
 }
 
 /**
- * Saves or updates a history item in local storage and syncs with Supabase if authenticated.
+ * Saves or updates a history item in local storage and syncs with Firebase if authenticated.
  */
 export async function saveHistoryItem(item) {
   try {
@@ -90,28 +128,13 @@ export async function saveHistoryItem(item) {
       window.dispatchEvent(new Event('nefusoft-history-updated'));
     }
 
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      const { error } = await supabase.from('watch_history').upsert(
-        {
-          user_id: session.user.id,
-          anime_id: normalized.anime_id,
-          anime_slug: normalized.anime_slug,
-          anime_title: normalized.anime_title,
-          anime_image: normalized.anime_image,
-          episode_index: String(normalized.episode_index),
-          episode_id: normalized.episode_id,
-          current_time: normalized.current_time,
-          duration: normalized.duration,
-          updated_at: normalized.updated_at,
-        },
-        { onConflict: 'user_id,anime_id,episode_index' }
-      );
+    await auth.authStateReady();
+    const user = auth.currentUser;
+    if (user) {
+      await setDoc(historyDocRef(user.uid, normalized), historyDocData(user.uid, normalized));
 
-      if (!error) {
-        pending.delete(key);
-        writePendingHistoryKeys(pending);
-      }
+      pending.delete(key);
+      writePendingHistoryKeys(pending);
     }
   } catch (err) {
     console.error('Failed to save watch history:', err);
@@ -143,13 +166,17 @@ export async function deleteHistoryItem(animeId, episodeIndex) {
       window.dispatchEvent(new Event('nefusoft-history-updated'));
     }
 
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      let query = supabase.from('watch_history').delete().eq('user_id', session.user.id).eq('anime_id', animeId);
+    await auth.authStateReady();
+    const user = auth.currentUser;
+    if (user) {
       if (episodeIndex !== undefined && episodeIndex !== null) {
-        query = query.eq('episode_index', String(episodeIndex));
+        await deleteDoc(doc(historyCollection(user.uid), `${animeId}__${String(episodeIndex)}`));
+      } else {
+        const snap = await getDocs(
+          query(historyCollection(user.uid), where('anime_id', '==', animeId))
+        );
+        await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
       }
-      await query;
     }
   } catch (err) {
     console.error('Failed to delete history item:', err);
@@ -158,7 +185,7 @@ export async function deleteHistoryItem(animeId, episodeIndex) {
 }
 
 /**
- * Clears entire watch history from local storage and Supabase.
+ * Clears entire watch history from local storage and Firebase.
  */
 export async function clearAllHistory() {
   try {
@@ -169,9 +196,15 @@ export async function clearAllHistory() {
       window.dispatchEvent(new Event('nefusoft-history-updated'));
     }
 
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      await supabase.from('watch_history').delete().eq('user_id', session.user.id);
+    await auth.authStateReady();
+    const user = auth.currentUser;
+    if (user) {
+      const snap = await getDocs(historyCollection(user.uid));
+      // Firestore membatasi 500 operasi per batch; hapus bertahap agar aman.
+      const docs = snap.docs;
+      for (let i = 0; i < docs.length; i += 400) {
+        await Promise.all(docs.slice(i, i + 400).map((d) => deleteDoc(d.ref)));
+      }
     }
   } catch (err) {
     console.error('Failed to clear watch history:', err);
@@ -180,85 +213,62 @@ export async function clearAllHistory() {
 }
 
 /**
- * Sync watch history from Supabase cloud database into local storage.
+ * Merge cloud watch history into local storage.
  *
  * Like the favorites sync, the cloud is the source of truth for history items
  * that were already synced. If an item exists in the previous cloud snapshot but
  * is no longer in the cloud, it was deleted from another device and must be
  * removed locally instead of being uploaded again.
  */
-export async function syncHistoryFromCloud(userId) {
-  if (!userId) return;
+function mergeCloudHistory(userId, cloudHistory) {
   try {
-    const { data, error } = await supabase
-      .from('watch_history')
-      .select('*')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: false });
+    const localHistory = readJsonArray(LOCAL_HISTORY_KEY).map(normalizeItem);
+    const cloudKeys = new Set(cloudHistory.map(historyItemKey));
+    const previousCloudKeys = new Set(readJsonArray(LOCAL_HISTORY_SNAPSHOT_KEY));
+    const pendingKeys = readPendingHistoryKeys();
+    const hasCloudSnapshot = localStorage.getItem(LOCAL_HISTORY_SNAPSHOT_KEY) !== null;
+    const cloudHasData = cloudKeys.size > 0;
 
-    if (error) throw error;
-    if (data) {
-      const localHistory = readJsonArray(LOCAL_HISTORY_KEY).map(normalizeItem);
-      const cloudHistory = data.map(normalizeItem);
-      const cloudKeys = new Set(cloudHistory.map(historyItemKey));
-      const previousCloudKeys = new Set(readJsonArray(LOCAL_HISTORY_SNAPSHOT_KEY));
-      const pendingKeys = readPendingHistoryKeys();
-      const hasCloudSnapshot = localStorage.getItem(LOCAL_HISTORY_SNAPSHOT_KEY) !== null;
-      const cloudHasData = cloudKeys.size > 0;
+    // Drop items that were previously synced from the cloud but have since been
+    // deleted remotely. Keep genuinely local/new items or pending uploads.
+    const localToKeep = localHistory.filter(item => {
+      const key = historyItemKey(item);
+      if (cloudKeys.has(key) || pendingKeys.has(key)) return true;
+      if (!hasCloudSnapshot) return !cloudHasData;
+      return !previousCloudKeys.has(key);
+    });
 
-      // Drop items that were previously synced from the cloud but have since been
-      // deleted remotely. Keep genuinely local/new items or pending uploads.
-      const localToKeep = localHistory.filter(item => {
-        const key = historyItemKey(item);
-        if (cloudKeys.has(key) || pendingKeys.has(key)) return true;
-        if (!hasCloudSnapshot) return !cloudHasData;
-        return !previousCloudKeys.has(key);
-      });
+    const map = new Map();
 
-      const map = new Map();
+    cloudHistory.forEach(item => {
+      map.set(historyItemKey(item), item);
+    });
 
-      cloudHistory.forEach(item => {
-        map.set(historyItemKey(item), item);
-      });
-
-      localToKeep.forEach(item => {
-        const key = historyItemKey(item);
-        if (!map.has(key)) {
-          map.set(key, item);
-          supabase.from('watch_history').upsert(
-            {
-              user_id: userId,
-              anime_id: item.anime_id,
-              anime_slug: item.anime_slug,
-              anime_title: item.anime_title,
-              anime_image: item.anime_image,
-              episode_index: String(item.episode_index),
-              episode_id: item.episode_id,
-              current_time: item.current_time,
-              duration: item.duration,
-              updated_at: item.updated_at,
-            },
-            { onConflict: 'user_id,anime_id,episode_index' }
-          ).then();
-        }
-      });
-
-      let merged = Array.from(map.values()).sort(
-        (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-      );
-
-      if (merged.length > 50) {
-        merged = merged.slice(0, 50);
+    localToKeep.forEach(item => {
+      const key = historyItemKey(item);
+      if (!map.has(key)) {
+        map.set(key, item);
+        setDoc(historyDocRef(userId, item), historyDocData(userId, item)).catch((err) =>
+          console.warn('Failed to upload local history:', err)
+        );
       }
+    });
 
-      localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(merged));
+    let merged = Array.from(map.values()).sort(
+      (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+    );
 
-      // Remember which history items were present in the cloud at this sync.
-      localStorage.setItem(LOCAL_HISTORY_SNAPSHOT_KEY, JSON.stringify(Array.from(cloudKeys)));
+    if (merged.length > 50) {
+      merged = merged.slice(0, 50);
+    }
 
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new Event('nefusoft-history-updated'));
-      }
+    localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(merged));
+
+    // Remember which history items were present in the cloud at this sync.
+    localStorage.setItem(LOCAL_HISTORY_SNAPSHOT_KEY, JSON.stringify(Array.from(cloudKeys)));
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('nefusoft-history-updated'));
     }
   } catch (err) {
     console.warn('Cloud history sync warning:', err);
@@ -266,56 +276,51 @@ export async function syncHistoryFromCloud(userId) {
 }
 
 /**
- * Real-time subscription setup for watch_history table in Supabase.
+ * Sync watch history from Firebase cloud database into local storage.
  */
-let historyChannel = null;
+export async function syncHistoryFromCloud(userId) {
+  if (!userId) return;
+  try {
+    const snap = await getDocs(
+      query(historyCollection(userId), orderBy('updated_at', 'desc'))
+    );
+    const cloudHistory = snap.docs.map((d) => normalizeItem(d.data()));
+    mergeCloudHistory(userId, cloudHistory);
+  } catch (err) {
+    console.warn('Cloud history sync warning:', err);
+  }
+}
+
+/**
+ * Real-time subscription setup for watch_history in Firestore.
+ * onSnapshot langsung memberi data awal sekaligus memberi update setiap perubahan.
+ */
+let historyUnsubscribe = null;
 
 export function setupHistoryRealtime(userId) {
-  if (!userId) {
-    if (historyChannel) {
-      supabase.removeChannel(historyChannel);
-      historyChannel = null;
+  if (historyUnsubscribe) {
+    historyUnsubscribe();
+    historyUnsubscribe = null;
+  }
+
+  if (!userId) return;
+
+  const q = query(historyCollection(userId), orderBy('updated_at', 'desc'));
+  historyUnsubscribe = onSnapshot(
+    q,
+    (snap) => {
+      const cloudHistory = snap.docs.map((d) => normalizeItem(d.data()));
+      mergeCloudHistory(userId, cloudHistory);
+    },
+    (err) => {
+      console.warn('History realtime warning:', err);
     }
-    return;
-  }
-
-  if (historyChannel) {
-    supabase.removeChannel(historyChannel);
-  }
-
-  // Initial cloud sync
-  syncHistoryFromCloud(userId);
-
-  historyChannel = supabase
-    .channel(`public:watch_history:user_${userId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'watch_history',
-        filter: `user_id=eq.${userId}`,
-      },
-      (_payload) => {
-        syncHistoryFromCloud(userId);
-      }
-    )
-    .subscribe();
+  );
 }
 
 // Auto setup Realtime & sync when auth state changes
 if (typeof window !== 'undefined') {
-  supabase.auth.getSession().then(({ data: { session } }) => {
-    if (session?.user) {
-      setupHistoryRealtime(session.user.id);
-    }
-  });
-
-  supabase.auth.onAuthStateChange((_event, session) => {
-    if (session?.user) {
-      setupHistoryRealtime(session.user.id);
-    } else {
-      setupHistoryRealtime(null);
-    }
+  onAuthStateChanged(auth, (user) => {
+    setupHistoryRealtime(user ? user.uid : null);
   });
 }
