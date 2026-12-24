@@ -21,7 +21,7 @@ Panduan ini ditulis **sedetail mungkin** untuk kamu yang baru pertama kali pakai
 | 3 | Aktifkan Login Google + Daftarkan Domain | 3 menit |
 | 4 | Buat File `.env` dan Isi 6 Kode Config | 2 menit |
 | 5 | Buat Database Firestore + Tempel Rules | 3 menit |
-| 6 | Buat Storage (untuk Gambar & Voice Chat) + Tempel Rules | 2 menit |
+| 6 | Pilih Storage gambar/voice: Supabase (gratis) atau Firebase Blaze | 2 menit |
 | 7 | Uji Coba Semua Fitur | 3 menit |
 | 8 | (Untuk Deploy) Pasang Variabel di Vercel | 2 menit |
 | — | Peta Kode & Tabel Masalah Umum | referensi |
@@ -246,7 +246,14 @@ service cloud.firestore {
 
 ---
 
-## Langkah 6 — Buat Storage (Gambar & Voice Chat) + Tempel Rules
+## Langkah 6 — Pilih Penyimpanan File (Gambar & Voice Chat)
+
+> ### ⭐ Opsi B (DISARANKAN — gratis tanpa kartu): [STORAGE_GUIDE.md](./STORAGE_GUIDE.md)
+> Pakai **Supabase Storage** khusus untuk file chat. Cuma butuh URL + anon key + 1 blok SQL (sudah disiapkan). Termasuk fitur **fallback simpan-di-HP** kalau Supabase pause.
+> **Kalau ikut opsi ini, LEWATI seluruh Langkah 6 di bawah** → langsung ke Langkah 7.
+>
+> ### Opsi A: Firebase Storage (di bawah ini)
+> Sejak **3 Februari 2026**, Firebase Storage **wajib paket Blaze (kartu kredit)** untuk project baru — tapi pemakaian di kuota gratis tetap **$0** (5 GB + 100 GB unduhan/bulan, khusus region US).
 
 ### A. Buat Storage
 
@@ -254,7 +261,7 @@ service cloud.firestore {
 2. Halaman *Storage* terbuka → klik tombol **`Get started`**.
 3. Pilih **`Production mode`** → klik **`Next`**.
 4. Jika ditanya **location**, pilih **`asia-southeast1 (Singapore)`** (sama dengan Firestore) → klik **`Done`** / **`Save`**.
-5. ⚠️ **Jika muncul popup menawarkan upgrade ke paket `Blaze`**: plan **Spark (gratis) sudah cukup** untuk Storage. Jika form-nya hanya menawarkan (ada tombol batal/kembali), tetap di Spark. Jika benar-benar **dipaksa** memilih Blaze untuk membuat bucket, pilih saja — Blaze tetap punya **kuota gratis**, jadi selama pemakaian kamu di dalam kuota, biayanya **$0**.
+5. ⚠️ **Firebase Storage sejak Feb 2026 memang WAJIB paket `Blaze`** (butuh kartu kredit untuk link billing) — ini kebijakan Google, bukan salah kamu. **Blaze tetap punya kuota gratis**, jadi selama pemakaian di dalam kuota (5 GB + 100 GB unduhan/bulan), biayanya **$0**. Pasang **budget alert $5** di Google Cloud Console → Billing → Budgets & alerts sebagai pengaman. *Kalau tidak mau kartu kredit → gunakan **Opsi B** (STORAGE_GUIDE.md) di atas.*
 
 > ✅ **Hasil:** halaman **Storage** dengan **deretan tab di bagian atas**: **`Files`** (berisi folder kosong) · **`Rules`** · `Usage`. **Tab `Rules` itulah yang dipakai di Langkah B.**
 
@@ -311,7 +318,7 @@ Buka aplikasi (`npm run dev` → `http://localhost:5173`) dan ikuti checklist:
 Variabel `.env` **tidak ikut ter-push ke GitHub** (sengaja, supaya bersih) — jadi di Vercel harus dipasang manual sekali:
 
 1. Buka project kamu di **Vercel** → klik tab **`Settings`** → menu **`Environment Variables`** (di sidebar kiri).
-2. Tambahkan **7 variabel** ini satu per satu (Key di kiri, Value di kanan, lalu klik **`Add`**):
+2. Tambahkan variabel ini satu per satu (Key di kiri, Value di kanan, lalu klik **`Add`**) — **7 variabel wajib**:
    - `VITE_API_BASE` = `https://apisoft.tiyan.my.id/v1`
    - `VITE_FIREBASE_API_KEY` = (dari Langkah 2)
    - `VITE_FIREBASE_AUTH_DOMAIN` = (dari Langkah 2)
@@ -319,6 +326,10 @@ Variabel `.env` **tidak ikut ter-push ke GitHub** (sengaja, supaya bersih) — j
    - `VITE_FIREBASE_STORAGE_BUCKET` = (dari Langkah 2)
    - `VITE_FIREBASE_MESSAGING_SENDER_ID` = (dari Langkah 2)
    - `VITE_FIREBASE_APP_ID` = (dari Langkah 2)
+
+   **+ 2 variabel lagi jika ikut STORAGE_GUIDE.md (Opsi B storage)** — total jadi **9**:
+   - `VITE_SUPABASE_URL` = (dari STORAGE_GUIDE.md Langkah 1)
+   - `VITE_SUPABASE_ANON_KEY` = (dari STORAGE_GUIDE.md Langkah 1)
 3. **Redeploy supaya berlaku:** buka tab **`Deployments`** → klik titik tiga **`⋯`** di deployment teratas → **`Redeploy`** → **`Yes, Redeploy`**.
    - *Catatan:* mengubah Environment Variables **tidak otomatis** me-deploy ulang — wajib redeploy.
 4. Jangan lupa: **domain Vercel kamu sudah didaftarkan di Authorized domains** (Langkah 3B). Kalau belum, login Google akan error.
@@ -330,10 +341,12 @@ Variabel `.env` **tidak ikut ter-push ke GitHub** (sengaja, supaya bersih) — j
 | File | Peran |
 |---|---|
 | `src/utils/firebase.js` | **Jantung backend** — inisialisasi Firebase dari `.env` + helper tombol login Google |
+| `src/utils/supabase.js` | Koneksi **Supabase Storage** (file chat) + ping anti-pause harian |
+| `src/utils/chatOutbox.js` | **Antrian simpan-di-HP** (IndexedDB): file chat yang gagal upload disimpan lokal & auto-kirim ulang saat Supabase pulih |
 | `src/utils/profileManager.js` | Ambil/simpan profil, hitung & sinkron **level**, langganan realtime profil |
 | `src/utils/favoritesManager.js` | Simpan **favorit** lokal + sinkron ke cloud + realtime |
 | `src/utils/historyManager.js` | Simpan **history nonton** lokal + sinkron ke cloud + realtime |
-| `src/utils/chatUpload.js` | **Upload gambar & rekaman suara** ke Firebase Storage |
+| `src/utils/chatUpload.js` | **Upload gambar & rekaman suara** ke Supabase Storage (lihat [STORAGE_GUIDE.md](./STORAGE_GUIDE.md)) |
 | `src/components/Navbar.jsx` | Tombol **login/logout**, modal **profil**, ikon favorit di navbar |
 | `src/components/LiveChat.jsx` | **Live chat di halaman Watch** (per anime/episode) |
 | `src/components/FloatingLiveChat.jsx` | **Chat mengambang** (tab Global / Anime / Episode) |

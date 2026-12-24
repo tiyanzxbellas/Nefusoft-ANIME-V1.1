@@ -1,5 +1,4 @@
-import { storage } from './firebase';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { supabase, isSupabaseConfigured, CHAT_BUCKET } from './supabase';
 
 /**
  * Generates a unique file name.
@@ -13,13 +12,19 @@ function generateUniqueFileName(ext) {
 }
 
 /**
- * Uploads a blob/file to Firebase Storage (folder 'images' / 'voice').
+ * Uploads a blob/file to the Supabase Storage bucket 'chat_attachments'.
  * @param {File|Blob} fileOrBlob - The file/blob to upload
  * @param {'image'|'audio'} type - The attachment type
  * @returns {Promise<string>} - The public URL of the uploaded attachment
  */
 export async function uploadChatAttachment(fileOrBlob, type) {
   if (!fileOrBlob) throw new Error('File tidak valid.');
+
+  if (!isSupabaseConfigured) {
+    throw new Error(
+      'Storage belum diatur. Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY di .env (lihat STORAGE_GUIDE.md).'
+    );
+  }
 
   const folder = type === 'image' ? 'images' : 'voice';
 
@@ -37,19 +42,17 @@ export async function uploadChatAttachment(fileOrBlob, type) {
     ext = 'jpg';
   }
 
-  const fileName = `${folder}/${generateUniqueFileName(ext)}`;
-  const fileRef = ref(storage, fileName);
+  const path = `${folder}/${generateUniqueFileName(ext)}`;
 
-  try {
-    // Upload the file to Firebase Storage
-    const metadata = {};
-    if (fileOrBlob.type) metadata.contentType = fileOrBlob.type;
-    await uploadBytes(fileRef, fileOrBlob, metadata);
+  const options = { cacheControl: '3600', upsert: false };
+  if (fileOrBlob.type) options.contentType = fileOrBlob.type;
 
-    // Retrieve download URL (URL ini mengandung token akses dan bisa dibagikan publik)
-    return await getDownloadURL(fileRef);
-  } catch (error) {
-    console.error('Failed to upload file to Firebase Storage:', error);
-    throw new Error(`Upload gagal: ${error.message}`);
+  const { error } = await supabase.storage.from(CHAT_BUCKET).upload(path, fileOrBlob, options);
+  if (error) {
+    console.error('Failed to upload file to Supabase Storage:', error);
+    throw new Error(error.message || 'Upload gagal');
   }
+
+  const { data } = supabase.storage.from(CHAT_BUCKET).getPublicUrl(path);
+  return data.publicUrl;
 }

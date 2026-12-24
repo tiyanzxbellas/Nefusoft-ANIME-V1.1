@@ -4,6 +4,8 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { collection, addDoc, query, where, onSnapshot } from 'firebase/firestore';
 import { getProfile, fetchProfilesByUserIds } from '../utils/profileManager';
 import { uploadChatAttachment } from '../utils/chatUpload';
+import { isSupabaseConfigured } from '../utils/supabase';
+import { enqueuePendingChat, getPendingChatItems, getPendingPreviewUrl } from '../utils/chatOutbox';
 
 // Custom Elegant Audio Player Component
 const AudioPlayer = ({ src }) => {
@@ -133,11 +135,30 @@ const LiveChat = ({ animeId, episodeId = null }) => {
   // Lightbox image preview state
   const [activeLightboxImage, setActiveLightboxImage] = useState(null);
 
+  // Lampiran yang tertunda (disimpan lokal saat Supabase tidak tersedia)
+  const [pendingItems, setPendingItems] = useState([]);
+
   const chatEndRef = useRef(null);
   const fileInputRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const recordingIntervalRef = useRef(null);
+
+  // Pantau antrian lampiran lokal (chat outbox)
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      getPendingChatItems()
+        .then((items) => { if (alive) setPendingItems(items); })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener('nefusoft-chat-pending-changed', load);
+    return () => {
+      alive = false;
+      window.removeEventListener('nefusoft-chat-pending-changed', load);
+    };
+  }, []);
 
   useEffect(() => {
     // Get current session & listen for auth changes (Firebase)
@@ -253,10 +274,7 @@ const LiveChat = ({ animeId, episodeId = null }) => {
 
         setIsUploading(true);
         try {
-          const url = await uploadChatAttachment(audioBlob, 'audio');
-          await sendChatMessage({ audioUrl: url, text: '🎤 Pesan Suara' });
-        } catch (err) {
-          alert('Gagal mengirim pesan suara: ' + err.message);
+          await sendChatMessage({ text: '🎤 Pesan Suara', audioBlob });
         } finally {
           setIsUploading(false);
         }
@@ -303,7 +321,7 @@ const LiveChat = ({ animeId, episodeId = null }) => {
     });
   };
 
-  const sendChatMessage = async ({ text = '', imageUrl = null, audioUrl = null }) => {
+  const sendChatMessage = async ({ text = '', imageBlob = null, audioBlob = null }) => {
     const chatData = {
       user_id: user.uid,
       anime_id: animeId,
@@ -313,18 +331,48 @@ const LiveChat = ({ animeId, episodeId = null }) => {
       user_avatar: profile?.avatar_url || user.photoURL || '',
       user_level: profile?.level || 1,
       message: text.trim(),
-      image_url: imageUrl,
-      audio_url: audioUrl,
+      image_url: null,
+      audio_url: null,
       created_at: new Date().toISOString(),
     };
 
     try {
+      if (imageBlob) chatData.image_url = await uploadChatAttachment(imageBlob, 'image');
+      if (audioBlob) chatData.audio_url = await uploadChatAttachment(audioBlob, 'audio');
       await addDoc(collection(db, 'live_chat'), chatData);
       setNewMessage('');
       handleRemoveFile();
       setReplyingTo(null);
     } catch (err) {
       console.error('Error sending message:', err);
+      const kind = imageBlob ? 'image' : (audioBlob ? 'audio' : null);
+
+      if (kind && !isSupabaseConfigured) {
+        alert('Storage belum diatur. Isi VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY di file .env — lihat STORAGE_GUIDE.md.');
+        return;
+      }
+
+      if (kind) {
+        // Supabase pause/offline -> simpan lampiran + pesan di perangkat,
+        // otomatis terkirim ulang saat Supabase pulih (lihat chatOutbox.js).
+        try {
+          const uploadedUrl = kind === 'image' ? chatData.image_url : chatData.audio_url;
+          await enqueuePendingChat({
+            kind,
+            blob: imageBlob || audioBlob,
+            uploadedUrl,
+            chatData: { ...chatData, image_url: null, audio_url: null },
+          });
+          alert('Storage sedang tidak tersedia — lampiran disimpan di perangkat ini dan akan otomatis terkirim saat Supabase pulih.');
+          setNewMessage('');
+          handleRemoveFile();
+          setReplyingTo(null);
+          return;
+        } catch (queueErr) {
+          console.error('Failed to queue message locally:', queueErr);
+        }
+      }
+
       alert('Gagal mengirim pesan: ' + err.message);
     }
   };
@@ -335,18 +383,8 @@ const LiveChat = ({ animeId, episodeId = null }) => {
     if (!user) return;
 
     setIsUploading(true);
-    let uploadedImageUrl = null;
-
     try {
-      if (selectedFile) {
-        uploadedImageUrl = await uploadChatAttachment(selectedFile, 'image');
-      }
-      await sendChatMessage({
-        text: newMessage,
-        imageUrl: uploadedImageUrl,
-      });
-    } catch (err) {
-      alert('Gagal mengirim pesan: ' + err.message);
+      await sendChatMessage({ text: newMessage, imageBlob: selectedFile });
     } finally {
       setIsUploading(false);
     }
@@ -361,9 +399,26 @@ const LiveChat = ({ animeId, episodeId = null }) => {
     }
   };
 
+  // Lampiran lokal yang masih tertunda untuk ruang ini (tampil sebagai preview + badge)
+  const pendingForRoom = pendingItems
+    .filter((p) => p.chatData && p.chatData.anime_id === animeId)
+    .filter((p) => (episodeId ? String(p.chatData.episode_id) === String(episodeId) : !p.chatData.episode_id))
+    .map((p) => ({
+      id: 'local_' + p.id,
+      pending: true,
+      ...p.chatData,
+      image_url: p.kind === 'image' ? getPendingPreviewUrl(p) : null,
+      audio_url: p.kind === 'audio' ? getPendingPreviewUrl(p) : null,
+    }));
+
+  // Gabung pesan dari cloud + antrian lokal, urutkan berdasarkan waktu kirim
+  const displayMessages = [...messages, ...pendingForRoom].sort(
+    (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0)
+  );
+
   // Group root comments and replies
-  const rootComments = messages.filter(msg => !msg.parent_id);
-  const repliesMap = messages.reduce((acc, msg) => {
+  const rootComments = displayMessages.filter(msg => !msg.parent_id);
+  const repliesMap = displayMessages.reduce((acc, msg) => {
     if (msg.parent_id) {
       if (!acc[msg.parent_id]) {
         acc[msg.parent_id] = [];
@@ -395,7 +450,11 @@ const LiveChat = ({ animeId, episodeId = null }) => {
             <span className="bg-[#F6CF80] text-black text-[8px] font-black px-1.5 py-0.2 rounded-full shrink-0 scale-90">
               Lv.{userLevel}
             </span>
-            <span className="text-[8px] text-white/30 font-bold">{formatChatTime(msg.created_at)}</span>
+            {msg.pending ? (
+              <span className="text-[8px] text-[#F6CF80]/80 font-bold" title="Tersimpan di perangkat, menunggu Supabase pulih">⧗ menunggu</span>
+            ) : (
+              <span className="text-[8px] text-white/30 font-bold">{formatChatTime(msg.created_at)}</span>
+            )}
           </div>
 
           {/* Audio content */}
@@ -419,8 +478,8 @@ const LiveChat = ({ animeId, episodeId = null }) => {
             </div>
           )}
 
-          {/* Reply Action */}
-          {user && !isReply && (
+          {/* Reply Action (tidak untuk pesan lokal yang masih tertunda) */}
+          {user && !isReply && !msg.pending && (
             <button
               onClick={() => handleReplyClick(msg)}
               className="text-[9px] font-black text-white/40 hover:text-[#F6CF80] uppercase tracking-wider mt-1.5 w-max transition-colors"
