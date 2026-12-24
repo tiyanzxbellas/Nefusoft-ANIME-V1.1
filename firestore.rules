@@ -1,0 +1,29 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Profil: siapa pun boleh baca (untuk menampilkan nama & level di live chat),
+    // hanya pemilik yang boleh membuat/memperbarui.
+    match /profiles/{userId} {
+      allow read: if true;
+      allow create, update: if request.auth != null && request.auth.uid == userId;
+      allow delete: if false;
+    }
+
+    // Data privat per user: favorites dan watch_history
+    // Struktur: users/{uid}/favorites/{animeId} dan users/{uid}/watch_history/{animeId}__{episode}
+    match /users/{userId}/{collection}/{docId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Live chat: publik boleh baca, hanya user login yang boleh menulis pesan miliknya sendiri
+    match /live_chat/{msgId} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 300;
+      allow update, delete: if false;
+    }
+  }
+}

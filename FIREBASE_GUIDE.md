@@ -161,7 +161,11 @@ Sekarang 6 kode dari Langkah 2 dipasang ke project.
 ### B. Pasang Security Rules (keamanan data)
 
 1. Klik tab **`Rules`** (di sebelah tab *Data*).
-2. Klik tombol **`Edit rules`** (atau langsung klik di dalam kotak kode) → **hapus semua isi bawaan** → tempel kode berikut:
+2. Klik tombol **`Edit rules`** (atau langsung klik di dalam kotak kode) → **hapus semua isi bawaan**.
+
+   > 💡 **Tips copy-paste anti error:** copy dari file **`firestore.rules`** di root repository ini (buka di GitHub → klik tombol *Raw* → copy dari sana), karena file `.rules` murni tanpa karakter aneh. Copy dari chat/markdown kadang membawa karakter tak terlihat yang bikin error `Line 1: Parse error`.
+
+3. Tempel kode berikut:
 
 ```javascript
 rules_version = '2';
@@ -195,7 +199,7 @@ service cloud.firestore {
 }
 ```
 
-3. Klik tombol **`Publish`**. Tunggu sampai muncul konfirmasi bahwa rules diterbitkan.
+4. Klik tombol **`Publish`**. Tunggu sampai muncul konfirmasi bahwa rules diterbitkan.
 
 **Apa arti rules di atas (biar kamu paham, bukan cuma tempel):**
 - **`profiles`** — semua orang boleh *melihat* nama/level (dipakai di live chat), tapi hanya pemilik akunnya yang boleh *mengubah* profilnya.
@@ -226,7 +230,11 @@ service cloud.firestore {
 
 ### B. Pasang Security Rules Storage
 
-1. Setelah bucket jadi, klik tab **`Rules`** → **`Edit rules`** → hapus isi bawaan → tempel:
+1. Setelah bucket jadi, klik tab **`Rules`** → **`Edit rules`** → hapus isi bawaan.
+
+   > 💡 Sama seperti Firestore: copy dari file **`storage.rules`** di root repository (GitHub → *Raw*) supaya bebas karakter tak terlihat.
+
+2. Tempel:
 
 ```javascript
 rules_version = '2';
@@ -241,7 +249,7 @@ service firebase.storage {
 }
 ```
 
-2. Klik **`Publish`**.
+3. Klik **`Publish`**.
 
 > ✅ **Hasil:** folder `images/` (gambar) dan `voice/` (rekaman suara) akan **terbentuk otomatis** saat upload pertama kali — tidak perlu dibuat manual.
 
@@ -314,6 +322,7 @@ Buka **F12 → tab Console** untuk melihat pesan error, lalu cocokkan:
 | Klik login: popup diblokir peramban | Pemblokir popup browser | Izinkan popup untuk situs ini — otomatis aplikasi juga punya fallback redirect |
 | Login tidak masuk-masuk, error `auth/api-key-not-valid` | Salah salin `apiKey` / ada spuri di `.env` | Cek ulang nilai `VITE_FIREBASE_API_KEY` di Langkah 2 & 4 |
 | Chat/Favorit/History error `permission-denied` | Rules Firestore belum dipasang / salah tempel | Ulangi **Langkah 5B**, pastikan klik **Publish** |
+| **`Error saving rules - Line 1: Parse error`** | (1) Salah tab — tempelnya di tab **Indexes**, bukan **Rules**; atau (2) copy-paste membawa karakter tak terlihat / smart quote `'…'` di baris 1 | Pastikan di tab **Rules**. Lalu: hapus **semua** isi editor → buka file **`firestore.rules`** dari GitHub (tombol *Raw*) → copy dari sana → tempel. Cara cepat uji: ketik manual baris pertama `rules_version = '2';` — kalau tersimpan, berarti masalahnya karakter copy-paste |
 | Kirim gambar/voice error `storage/unauthorized` | Rules Storage belum dipasang | Ulangi **Langkah 6B**, pastikan klik **Publish** |
 | Data tidak muncul di device lain | Belum login di device itu, atau beda akun Google | Login dengan akun yang sama; cek juga koneksi internet |
 | Setelah ganti `.env`, masih pakai nilai lama | Server dev belum restart | `Ctrl+C` lalu `npm run dev` lagi |
