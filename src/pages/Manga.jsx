@@ -3,12 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import { mediaUrl } from '../utils/media';
-
-const API_BASE = 'https://komikindo.ch/wp-json/apk';
-
-const getApiUrl = (url) => {
-  return `https://cf.tiyanstores.workers.dev/?url=${encodeURIComponent(url)}`;
-};
+import { fetchMangaJson, MANGA_API_BASE as API_BASE } from '../utils/manga';
 
 // Helper to secure referrer policy / image proxy (worker = fallback terakhir)
 const getMangaImg = (url) => mediaUrl(url);
@@ -34,19 +29,13 @@ const onImgError = (e) => {
   el.src = getMangaImg(raw);
 };
 
-// API komikindo mengirim header CORS sendiri, jadi bisa di-fetch LANGSUNG
-// tanpa proxy. Proxy worker hanya dipakai kalau direct gagal (dev/CORS/
-// jaringan yang memblokir). Ini melepas ketergantungan penuh ke
-// *.workers.dev yang diblokir DNS sebagian operator (mis. XL Axiata).
-const mangaFetch = async (url) => {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } catch (e) {
-    return fetch(getApiUrl(url)).then((r) => r.json());
-  }
-};
+// Fetch JSON KomikIndo lewat kandidat transport paralel (same-origin
+// /api/manga -> direct -> proxy publik -> worker) dengan validasi JSON
+// dan timeout. Detailnya di src/utils/manga.js + api/manga.js. Versi lama
+// hanya punya 2 jalur (direct, lalu satu *.workers.dev yang diblokir DNS
+// sebagian operator) tanpa timeout dan tanpa cek status di fallback,
+// sehingga kegagalan totalnya tampil sebagai "Gagal Memuat Komik" generik.
+const mangaFetch = (url) => fetchMangaJson(url);
 
 // Component for rendering chapter pages with multi-source fallback
 const ChapterImage = ({ imgUrl, pageNum }) => {
@@ -251,7 +240,14 @@ export default function Manga() {
   };
 
   const hasFetchedRef = useRef(false);
-  const localCache = getCachedData('nefusoft_manga_home_cache_v2');
+  // Cache v3: cache v2 pernah menyimpan hasil kosong sebagai "sukses"
+  // (semua endpoint gagal -> array kosong ikut ter-cache), sehingga
+  // browser pengguna bisa langsung menampilkan "Gagal Memuat Komik"
+  // tanpa pernah mencoba fetch lagi. Kunci v2 sengaja ditinggalkan.
+  const rawCache = getCachedData('nefusoft_manga_home_cache_v3');
+  const localCache = rawCache && (rawCache.banners?.length || rawCache.popular?.length || rawCache.latest?.length)
+    ? rawCache
+    : null;
   const memoryCache = window.__NEFUSOFT_MANGA_CACHE__ || localCache;
 
   // Cache & Lists
@@ -270,6 +266,9 @@ export default function Manga() {
 
   // Loading states
   const [isHomeLoading, setIsHomeLoading] = useState(!memoryCache);
+  // Penyebab asli kegagalan home (mis. "same-origin: HTTP 502; direct: ...")
+  // supaya kartunya tidak lagi cuma berisi pesan generik tanpa detail.
+  const [homeError, setHomeError] = useState('');
 
   // Browse/Search States
   const [browseResults, setBrowseResults] = useState([]);
@@ -307,20 +306,28 @@ export default function Manga() {
         setIsHomeLoading(true);
       }
       try {
+        // Satu section gagal tidak boleh menggagalkan section lain
+        // (perilaku lama dipertahankan), tapi penyebabnya sekarang
+        // dicatat — bukan ditelan diam-diam dengan .catch(() => []).
+        const failures = [];
+        const safe = (p) => p.catch((e) => {
+          failures.push(String(e?.message || e).slice(0, 160));
+          return [];
+        });
         const [
           rekomendasi1, rekomendasi2, terpopuler1, terpopuler2, latestRes,
           colorizedColored, colorizedBW, manhwaRes, manhuaRes, mangaRes
         ] = await Promise.all([
-          mangaFetch(`${API_BASE}/v2/rekomendasi/1`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/rekomendasi/2`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/terpopuler/1`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/terpopuler/2`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/latest/1`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/colorized/1/1`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/colorized/0/1`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/type/Manhwa/1`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/type/Manhua/1`).catch(() => []),
-          mangaFetch(`${API_BASE}/v2/type/Manga/1`).catch(() => [])
+          safe(mangaFetch(`${API_BASE}/v2/rekomendasi/1`)),
+          safe(mangaFetch(`${API_BASE}/v2/rekomendasi/2`)),
+          safe(mangaFetch(`${API_BASE}/v2/terpopuler/1`)),
+          safe(mangaFetch(`${API_BASE}/v2/terpopuler/2`)),
+          safe(mangaFetch(`${API_BASE}/v2/latest/1`)),
+          safe(mangaFetch(`${API_BASE}/v2/colorized/1/1`)),
+          safe(mangaFetch(`${API_BASE}/v2/colorized/0/1`)),
+          safe(mangaFetch(`${API_BASE}/v2/type/Manhwa/1`)),
+          safe(mangaFetch(`${API_BASE}/v2/type/Manhua/1`)),
+          safe(mangaFetch(`${API_BASE}/v2/type/Manga/1`))
         ]);
 
         const mapMangaItem = (item) => ({
@@ -358,6 +365,18 @@ export default function Manga() {
         setTopAnime(recData); // reuse recData for anime adaptations / extra variety
 
         hasFetchedRef.current = true;
+        const hasAnyData = [banData, popData, latData, treData, recData, bokData, reaData, mhwData, mhnData, mngData]
+          .some((list) => list.length > 0);
+        if (hasAnyData) {
+          setHomeError('');
+        } else {
+          // Semua endpoint gagal: tampilkan penyebabnya di kartu error
+          // dan JANGAN cache hasil kosong ini (cache kosong = penyebab
+          // halaman selalu gagal di kunjungan berikutnya).
+          const uniqueFailures = [...new Set(failures)];
+          setHomeError(uniqueFailures[0] || 'Semua endpoint KomikIndo tidak memberi respons.');
+          console.error('Manga home: semua endpoint gagal', uniqueFailures);
+        }
         const compiled = {
           banners: banData,
           genres: POPULAR_GENRES,
@@ -372,10 +391,13 @@ export default function Manga() {
           topManga: mngData,
           topAnime: recData
         };
-        window.__NEFUSOFT_MANGA_CACHE__ = compiled;
-        setCachedData('nefusoft_manga_home_cache_v2', compiled);
+        if (hasAnyData) {
+          window.__NEFUSOFT_MANGA_CACHE__ = compiled;
+          setCachedData('nefusoft_manga_home_cache_v3', compiled);
+        }
       } catch (e) {
         console.error('Failed to load Manga Home data', e);
+        setHomeError(String(e?.message || e).slice(0, 220));
       } finally {
         setIsHomeLoading(false);
       }
@@ -667,6 +689,11 @@ export default function Manga() {
                     <p className="text-white/50 text-[11px] font-bold mt-1 leading-relaxed">
                       Terjadi gangguan koneksi, limit server, atau data gagal diambil dari KomikIndo API. Silakan coba lagi.
                     </p>
+                    {homeError && (
+                      <p className="text-red-300/70 text-[10px] font-bold mt-2 leading-relaxed break-words">
+                        Detail: {homeError}
+                      </p>
+                    )}
                   </div>
                   <button
                     onClick={() => setRetryTrigger(prev => prev + 1)}
