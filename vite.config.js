@@ -18,6 +18,17 @@ export default defineConfig({
           return m ? decodeURIComponent(m[1]) : '/';
         },
       },
+      // Sama seperti /api/anichin: di produksi /api/manga di-handle
+      // serverless function api/manga.js; di dev proxikan path upstream
+      // KomikIndo agar kandidat same-origin tetap jalan tanpa CORS.
+      '/api/manga': {
+        target: 'https://komikindo.ch',
+        changeOrigin: true,
+        rewrite: (path) => {
+          const m = path.match(/\?path=([^&]*)/);
+          return m ? decodeURIComponent(m[1]) : '/';
+        },
+      },
       '/api': {
         target: 'https://apisoft.tiyan.my.id',
         changeOrigin: true,
