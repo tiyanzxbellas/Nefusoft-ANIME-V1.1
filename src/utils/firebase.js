@@ -71,7 +71,22 @@ export async function signInWithGoogle() {
   }
 }
 
-// Selesaikan (atau laporkan) hasil login redirect bila ada.
+// Error login via redirect (fallback kalau popup diblokir) diteruskan ke UI
+// lewat onGoogleRedirectError supaya tampil di layar, bukan cuma di console.
+let pendingRedirectError = null;
+let redirectErrorHandler = null;
+
+export function onGoogleRedirectError(handler) {
+  redirectErrorHandler = handler;
+  if (pendingRedirectError && handler) {
+    const err = pendingRedirectError;
+    pendingRedirectError = null;
+    handler(err);
+  }
+}
+
 getRedirectResult(auth).catch((err) => {
   console.error('Google sign-in redirect error:', err);
+  if (redirectErrorHandler) redirectErrorHandler(err);
+  else pendingRedirectError = err;
 });
