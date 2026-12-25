@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
-import { auth, db, signInWithGoogle } from '../utils/firebase';
+import { auth, db, signInWithGoogle, onGoogleRedirectError } from '../utils/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, addDoc, query, where, onSnapshot } from 'firebase/firestore';
 import { getProfile, fetchProfilesByUserIds } from '../utils/profileManager';
@@ -425,14 +425,25 @@ const FloatingLiveChat = () => {
     }
   };
 
+  const [loginError, setLoginError] = useState('');
   const handleGoogleLogin = async () => {
+    setLoginError('');
     try {
       await signInWithGoogle();
     } catch (e) {
       console.error('Google Auth Error:', e.message);
+      setLoginError(e.message || String(e));
       alert('Gagal login dengan Google: ' + e.message);
     }
   };
+
+  // Error dari alur redirect login Google ditampilkan di panel chat
+  // supaya terlihat tanpa perlu buka console.
+  useEffect(() => {
+    onGoogleRedirectError((err) => {
+      setLoginError(err?.message || String(err));
+    });
+  }, []);
 
   const formatChatTime = (isoString) => {
     try {
@@ -776,6 +787,11 @@ const FloatingLiveChat = () => {
                   </svg>
                   Login dengan Google
                 </button>
+                {loginError && (
+                  <p className="text-[10px] font-bold text-red-400 text-center break-words leading-relaxed mt-1">
+                    ⚠️ {loginError}
+                  </p>
+                )}
               </div>
             )}
           </div>

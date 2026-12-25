@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { auth, signInWithGoogle } from '../utils/firebase';
+import { auth, signInWithGoogle, onGoogleRedirectError } from '../utils/firebase';
 import { onAuthStateChanged, signOut, updateProfile as updateAuthProfile } from 'firebase/auth';
 import { isFavorite, saveFavorite, removeFavorite } from '../utils/favoritesManager';
 import { getHistory } from '../utils/historyManager';
@@ -56,6 +56,7 @@ const Navbar = () => {
   const [liveResults, setLiveResults] = useState([]);
   const [isLiveLoading, setIsLiveLoading] = useState(false);
   const [showLoginPopup, setShowLoginPopup] = useState(false);
+  const [loginError, setLoginError] = useState('');
   const [user, setUser] = useState(null);
   const [showProfileDropdown, setShowProfileDropdown] = useState(false);
   const searchInputRef = useRef(null);
@@ -324,14 +325,24 @@ const Navbar = () => {
   };
 
   const handleGoogleLogin = async () => {
+    setLoginError('');
     try {
       await signInWithGoogle();
       setShowLoginPopup(false);
     } catch (e) {
       console.error('Google Auth Error:', e.message);
+      setLoginError(e.message || String(e));
       alert('Gagal login dengan Google: ' + e.message);
     }
   };
+
+  // Error dari alur redirect login Google (mis. domain belum terdaftar)
+  // ditampilkan di modal supaya terlihat tanpa perlu buka console.
+  useEffect(() => {
+    onGoogleRedirectError((err) => {
+      setLoginError(err?.message || String(err));
+    });
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -645,6 +656,11 @@ const Navbar = () => {
               </svg>
               Masuk dengan Google
             </button>
+            {loginError && (
+              <p className="mt-4 text-xs font-bold text-red-400 text-center break-words leading-relaxed">
+                ⚠️ {loginError}
+              </p>
+            )}
           </div>
         </div>
       )}
